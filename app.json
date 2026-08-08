@@ -1,0 +1,17 @@
+{
+  "expo": {
+    "name": "Pantry Recipe",
+    "slug": "pantry-recipe",
+    "version": "1.0.0",
+    "scheme": "pantryrecipe",
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "plugins": ["expo-router"],
+    "web": {
+      "bundler": "metro"
+    },
+    "experiments": {
+      "typedRoutes": true
+    }
+  }
+}
