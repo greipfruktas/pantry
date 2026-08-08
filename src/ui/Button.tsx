@@ -71,6 +71,7 @@ const styles = StyleSheet.create({
     gap: tokens.spacing.small,
     justifyContent: 'center',
     minHeight: 44,
+    minWidth: 44,
     paddingHorizontal: tokens.spacing.medium,
     paddingVertical: tokens.spacing.small,
   },

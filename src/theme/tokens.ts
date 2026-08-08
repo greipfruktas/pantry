@@ -8,7 +8,7 @@ export const tokens = {
     primaryPressed: '#6F2E0D',
     onPrimary: '#FFFFFF',
     border: '#D9C9B8',
-    focus: '#2F6B52',
+    focus: '#FFFFFF',
     disabled: '#B7A99C',
   },
   radius: {
