@@ -1,8 +1,36 @@
 import { describe, expect, it } from 'vitest';
 
-import { calculateNutrition } from './nutrition';
+import { calculateNutrition, NutritionResultSchema } from './nutrition';
+
+describe('NutritionResultSchema', () => {
+  it('represents estimated nutrition with calculated values', () => {
+    const estimated = {
+      status: 'estimated',
+      totals: { calories: 600, protein: 30, carbohydrates: 80, fat: 20 },
+      perServing: { calories: 300, protein: 15, carbohydrates: 40, fat: 10 },
+      unmatched: [],
+    } as const;
+
+    expect(NutritionResultSchema.parse(estimated)).toEqual(estimated);
+  });
+
+  it('rejects confirmed nutrition with unmatched source indexes', () => {
+    expect(NutritionResultSchema.safeParse({
+      status: 'confirmed',
+      totals: { calories: 600, protein: 30, carbohydrates: 80, fat: 20 },
+      perServing: { calories: 300, protein: 15, carbohydrates: 40, fat: 10 },
+      unmatched: [1],
+    }).success).toBe(false);
+  });
+});
 
 describe('calculateNutrition', () => {
+  it('returns incomplete nutrition when no source lines are provided', () => {
+    expect(calculateNutrition([], 2)).toEqual({
+      status: 'incomplete', totals: null, perServing: null, unmatched: [],
+    });
+  });
+
   it('returns incomplete nutrition without fabricating a value', () => {
     expect(calculateNutrition([{ grams: 100, nutrients: null }], 2)).toEqual({
       status: 'incomplete', totals: null, perServing: null, unmatched: [0],

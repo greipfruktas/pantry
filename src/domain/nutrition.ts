@@ -9,12 +9,18 @@ export const NutrientTotalsSchema = z.object({
 
 export type NutrientTotals = z.infer<typeof NutrientTotalsSchema>;
 
+const MatchedNutritionSchema = z.object({
+  totals: NutrientTotalsSchema,
+  perServing: NutrientTotalsSchema,
+  unmatched: z.tuple([]),
+});
+
 export const NutritionResultSchema = z.discriminatedUnion('status', [
-  z.object({
+  MatchedNutritionSchema.extend({
     status: z.literal('confirmed'),
-    totals: NutrientTotalsSchema,
-    perServing: NutrientTotalsSchema,
-    unmatched: z.array(z.number().int().nonnegative()),
+  }).strict(),
+  MatchedNutritionSchema.extend({
+    status: z.literal('estimated'),
   }).strict(),
   z.object({
     status: z.literal('incomplete'),
@@ -130,6 +136,10 @@ export function calculateNutrition(lines: readonly NutritionLine[], servings: nu
   }
 
   const parsedLines = lines.map((line) => NutritionLineSchema.parse(line));
+  if (parsedLines.length === 0) {
+    return { status: 'incomplete', totals: null, perServing: null, unmatched: [] };
+  }
+
   const unmatched = parsedLines.flatMap((line, index) => line.nutrients === null ? [index] : []);
   if (unmatched.length > 0) {
     return { status: 'incomplete', totals: null, perServing: null, unmatched };

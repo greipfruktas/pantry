@@ -102,4 +102,44 @@ describe('scaleRecipe', () => {
       perServing: { calories: 0.1 },
     });
   });
+
+  it('scales estimated nutrition without changing its status', () => {
+    const recipe = recipeFixture({
+      nutrition: {
+        status: 'estimated',
+        totals: { calories: 600, protein: 30, carbohydrates: 80, fat: 20 },
+        perServing: { calories: 300, protein: 15, carbohydrates: 40, fat: 10 },
+        unmatched: [],
+      },
+    });
+
+    const scaled = scaleRecipe(recipe, 4);
+
+    expect(scaled.nutrition).toEqual({
+      status: 'estimated',
+      totals: { calories: 1200, protein: 60, carbohydrates: 160, fat: 40 },
+      perServing: { calories: 300, protein: 15, carbohydrates: 40, fat: 10 },
+      unmatched: [],
+    });
+  });
+
+  it('preserves incomplete nutrition provenance when scaling servings', () => {
+    const recipe = recipeFixture({
+      nutrition: {
+        status: 'incomplete',
+        totals: null,
+        perServing: null,
+        unmatched: [1],
+      },
+    });
+
+    const scaled = scaleRecipe(recipe, 4);
+
+    expect(scaled.nutrition).toEqual({
+      status: 'incomplete',
+      totals: null,
+      perServing: null,
+      unmatched: [1],
+    });
+  });
 });

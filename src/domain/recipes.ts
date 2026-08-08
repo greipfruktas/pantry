@@ -39,7 +39,7 @@ function scaleNutrition(nutrition: NutritionResult, requestedServings: number, b
 
   const totals = scaleTotals(nutrition.totals, requestedServings, baseServings);
   return {
-    status: 'confirmed',
+    status: nutrition.status,
     totals,
     perServing: {
       calories: scaleDecimal(totals.calories, 1, requestedServings),
@@ -47,7 +47,7 @@ function scaleNutrition(nutrition: NutritionResult, requestedServings: number, b
       carbohydrates: scaleDecimal(totals.carbohydrates, 1, requestedServings),
       fat: scaleDecimal(totals.fat, 1, requestedServings),
     },
-    unmatched: [],
+    unmatched: nutrition.unmatched,
   };
 }
 
