@@ -1,11 +1,5 @@
-import { Screen } from '@/src/ui/Screen';
-import { AppText } from '@/src/ui/Text';
+import { PantryScreen } from '@/src/features/pantry/PantryScreen';
 
 export default function PantryRoute() {
-  return (
-    <Screen>
-      <AppText variant="title">Pantry</AppText>
-      <AppText color="muted">Keep track of ingredients ready to use.</AppText>
-    </Screen>
-  );
+  return <PantryScreen />;
 }

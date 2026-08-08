@@ -12,14 +12,15 @@ interface OwnedRow {
 
 type ServerManagedColumn = 'id' | 'user_id' | 'created_at' | 'updated_at';
 type ClientWritableRow<Row> = Omit<Row, ServerManagedColumn>;
+type RecordShape<Shape> = { [Key in keyof Shape]: Shape[Key] };
 
 type TableDefinition<
   Row,
   RequiredKeys extends keyof ClientWritableRow<Row>,
 > = {
-  Row: Row;
-  Insert: Partial<ClientWritableRow<Row>> & Pick<ClientWritableRow<Row>, RequiredKeys>;
-  Update: Partial<ClientWritableRow<Row>>;
+  Row: RecordShape<Row>;
+  Insert: RecordShape<Partial<ClientWritableRow<Row>> & Pick<ClientWritableRow<Row>, RequiredKeys>>;
+  Update: RecordShape<Partial<ClientWritableRow<Row>>>;
   Relationships: [];
 };
 
