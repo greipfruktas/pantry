@@ -1,13 +1,26 @@
 import { z } from 'zod';
 
+export const MAX_RECIPE_CALORIES = 1_000_000;
+export const MAX_RECIPE_MACRO_GRAMS = 100_000;
+export const MAX_NUTRITION_LINE_GRAMS = 100_000;
+export const MAX_CALORIES_PER_100_GRAMS = 1_000;
+export const MAX_MACRO_GRAMS_PER_100_GRAMS = 100;
+
 export const NutrientTotalsSchema = z.object({
-  calories: z.number().finite().nonnegative(),
-  protein: z.number().finite().nonnegative(),
-  carbohydrates: z.number().finite().nonnegative(),
-  fat: z.number().finite().nonnegative(),
+  calories: z.number().finite().nonnegative().max(MAX_RECIPE_CALORIES),
+  protein: z.number().finite().nonnegative().max(MAX_RECIPE_MACRO_GRAMS),
+  carbohydrates: z.number().finite().nonnegative().max(MAX_RECIPE_MACRO_GRAMS),
+  fat: z.number().finite().nonnegative().max(MAX_RECIPE_MACRO_GRAMS),
 }).strict();
 
 export type NutrientTotals = z.infer<typeof NutrientTotalsSchema>;
+
+export const NutritionDensitySchema = z.object({
+  calories: z.number().finite().nonnegative().max(MAX_CALORIES_PER_100_GRAMS),
+  protein: z.number().finite().nonnegative().max(MAX_MACRO_GRAMS_PER_100_GRAMS),
+  carbohydrates: z.number().finite().nonnegative().max(MAX_MACRO_GRAMS_PER_100_GRAMS),
+  fat: z.number().finite().nonnegative().max(MAX_MACRO_GRAMS_PER_100_GRAMS),
+}).strict();
 
 const MatchedNutritionSchema = z.object({
   totals: NutrientTotalsSchema,
@@ -33,8 +46,8 @@ export const NutritionResultSchema = z.discriminatedUnion('status', [
 export type NutritionResult = z.infer<typeof NutritionResultSchema>;
 
 export const NutritionLineSchema = z.object({
-  grams: z.number().finite().nonnegative(),
-  nutrients: NutrientTotalsSchema.nullable(),
+  grams: z.number().finite().nonnegative().max(MAX_NUTRITION_LINE_GRAMS),
+  nutrients: NutritionDensitySchema.nullable(),
 }).strict();
 
 export type NutritionLine = z.infer<typeof NutritionLineSchema>;
@@ -137,12 +150,16 @@ export function calculateNutrition(lines: readonly NutritionLine[], servings: nu
 
   const parsedLines = lines.map((line) => NutritionLineSchema.parse(line));
   if (parsedLines.length === 0) {
-    return { status: 'incomplete', totals: null, perServing: null, unmatched: [] };
+    return NutritionResultSchema.parse({
+      status: 'incomplete', totals: null, perServing: null, unmatched: [],
+    });
   }
 
   const unmatched = parsedLines.flatMap((line, index) => line.nutrients === null ? [index] : []);
   if (unmatched.length > 0) {
-    return { status: 'incomplete', totals: null, perServing: null, unmatched };
+    return NutritionResultSchema.parse({
+      status: 'incomplete', totals: null, perServing: null, unmatched,
+    });
   }
 
   const decimalTotals = Object.fromEntries(nutrientKeys.map((key) => [key, zero()])) as Record<keyof NutrientTotals, Decimal>;
@@ -158,5 +175,5 @@ export function calculateNutrition(lines: readonly NutritionLine[], servings: nu
     key,
     toNumber(divide(decimalTotals[key], decimalFrom(servings))),
   ])) as NutrientTotals;
-  return { status: 'confirmed', totals, perServing, unmatched: [] };
+  return NutritionResultSchema.parse({ status: 'confirmed', totals, perServing, unmatched: [] });
 }

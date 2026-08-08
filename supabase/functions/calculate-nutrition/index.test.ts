@@ -3,7 +3,11 @@ import assert from 'node:assert/strict';
 import type { IngredientInput } from '../../../src/domain/ingredients.ts';
 import type { NutritionProvider } from '../_shared/providers/nutrition.ts';
 import { NutritionApiProvider } from '../_shared/providers/nutrition-api.ts';
-import { createCalculateNutritionHandler } from './index.ts';
+import {
+  createCalculateNutritionHandler,
+  SupabaseNutritionQuota,
+  type NutritionQuota,
+} from './index.ts';
 
 type TestRegistrar = (name: string, test: () => void | Promise<void>) => void;
 const deno = (globalThis as typeof globalThis & { Deno?: { test: TestRegistrar } }).Deno;
@@ -26,11 +30,19 @@ function providerMatching(
   return { match };
 }
 
-function handlerWith(provider: NutritionProvider) {
+function handlerWith(
+  provider: NutritionProvider,
+  quota: NutritionQuota = { reserve: async () => true },
+) {
   return createCalculateNutritionHandler({
     authenticate: async () => ({ client: {}, userId: 'user-1' }),
+    createQuota: () => quota,
     provider,
   });
+}
+
+function delay(milliseconds: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, milliseconds));
 }
 
 testCase('calculates confirmed totals only from provider matches for quantified ingredients', async () => {
@@ -102,6 +114,7 @@ testCase('requires authentication before provider access', async () => {
   let providerCalled = false;
   const handler = createCalculateNutritionHandler({
     authenticate: async () => null,
+    createQuota: () => ({ reserve: async () => true }),
     provider: providerMatching(async () => {
       providerCalled = true;
       return null;
@@ -157,4 +170,141 @@ testCase('nutrition API adapter keeps credentials in its authorization header an
   });
   assert.equal(seenRequest?.headers.get('authorization'), 'Bearer server-secret');
   assert.deepEqual(await seenRequest?.json(), { ingredient });
+});
+
+testCase('fails closed before JSON serialization for extreme matches and oversized final totals', async () => {
+  const extremeResponse = await handlerWith(providerMatching(async () => ({
+    grams: Number.MAX_VALUE,
+    nutrients: { calories: 1_000, protein: 100, carbohydrates: 100, fat: 100 },
+    sourceId: 'extreme-source',
+    sourceName: 'Extreme source',
+  })))(request({
+    ingredients: [{ amount: 1, name: 'egg', unit: 'each' }],
+    servings: 2,
+  }));
+  const aggregateResponse = await handlerWith(providerMatching(async (ingredient) => ({
+    grams: 100_000,
+    nutrients: { calories: 1_000, protein: 100, carbohydrates: 100, fat: 100 },
+    sourceId: ingredient.name,
+    sourceName: ingredient.name,
+  })))(request({
+    ingredients: [
+      { amount: 1, name: 'egg', unit: 'each' },
+      { amount: 1, name: 'oil', unit: 'ml' },
+    ],
+    servings: 2,
+  }));
+
+  for (const response of [extremeResponse, aggregateResponse]) {
+    assert.equal(response.status, 503);
+    assert.equal((await response.json() as { error: { code: string } }).error.code, 'PROVIDER_UNAVAILABLE');
+  }
+});
+
+testCase('returns stable rate limiting after quota reservation and before provider access', async () => {
+  const events: string[] = [];
+  const handler = createCalculateNutritionHandler({
+    authenticate: async () => {
+      events.push('authenticate');
+      return { client: {}, userId: 'user-1' };
+    },
+    createQuota: () => ({
+      reserve: async (lookupCount) => {
+        events.push(`reserve:${lookupCount}`);
+        return false;
+      },
+    }),
+    provider: providerMatching(async () => {
+      events.push('provider');
+      return null;
+    }),
+  });
+
+  const response = await handler(request({
+    ingredients: [{ amount: 1, name: 'egg', unit: 'each' }],
+    servings: 2,
+  }));
+
+  assert.equal(response.status, 429);
+  assert.equal((await response.json() as { error: { code: string } }).error.code, 'RATE_LIMITED');
+  assert.deepEqual(events, ['authenticate', 'reserve:1']);
+});
+
+testCase('deduplicates exact canonical lookups while preserving unmatched source positions', async () => {
+  const providerNames: string[] = [];
+  const reservedCounts: number[] = [];
+  const response = await handlerWith(
+    providerMatching(async (ingredient) => {
+      providerNames.push(ingredient.name);
+      return ingredient.name.toLowerCase().trim() === 'egg'
+        ? null
+        : {
+          grams: 10,
+          nutrients: { calories: 100, protein: 1, carbohydrates: 2, fat: 3 },
+          sourceId: 'oil-source',
+          sourceName: 'Oil',
+        };
+    }),
+    {
+      reserve: async (lookupCount) => {
+        reservedCounts.push(lookupCount);
+        return true;
+      },
+    },
+  )(request({
+    ingredients: [
+      { amount: 1, name: 'Egg', unit: 'each' },
+      { amount: 10, name: 'oil', unit: 'g' },
+      { amount: 1, name: ' egg ', unit: ' EACH ' },
+    ],
+    servings: 2,
+  }));
+
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), {
+    status: 'incomplete', totals: null, perServing: null, unmatched: [0, 2],
+  });
+  assert.deepEqual(reservedCounts, [2]);
+  assert.deepEqual(providerNames, ['Egg', 'oil']);
+});
+
+testCase('caps simultaneous provider lookups for a large unique request', async () => {
+  let active = 0;
+  let maxActive = 0;
+  const ingredients = Array.from({ length: 10 }, (_, index) => ({
+    amount: 1,
+    name: `ingredient ${index}`,
+    unit: 'g',
+  }));
+  const response = await handlerWith(providerMatching(async (ingredient) => {
+    active += 1;
+    maxActive = Math.max(maxActive, active);
+    await delay(5);
+    active -= 1;
+    return {
+      grams: ingredient.amount ?? 0,
+      nutrients: { calories: 0, protein: 0, carbohydrates: 0, fat: 0 },
+      sourceId: ingredient.name,
+      sourceName: ingredient.name,
+    };
+  }))(request({ ingredients, servings: 2 }));
+
+  assert.equal(response.status, 200);
+  assert.equal(maxActive, 4);
+});
+
+testCase('production quota reserves the unique lookup count through the authenticated RPC', async () => {
+  const calls: Array<{ args: unknown; name: string }> = [];
+  const quota = new SupabaseNutritionQuota({
+    rpc: async (name: string, args: unknown) => {
+      calls.push({ args, name });
+      return { data: true, error: null };
+    },
+  });
+
+  assert.equal(await quota.reserve(3), true);
+  assert.deepEqual(calls, [{
+    args: { input_lookup_count: 3 },
+    name: 'reserve_nutrition_lookups',
+  }]);
 });

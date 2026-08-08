@@ -1,11 +1,14 @@
 import { z } from 'zod';
 
 import type { IngredientInput } from '../../../../src/domain/ingredients.ts';
-import { NutrientTotalsSchema } from '../../../../src/domain/nutrition.ts';
+import {
+  MAX_NUTRITION_LINE_GRAMS,
+  NutritionDensitySchema,
+} from '../../../../src/domain/nutrition.ts';
 
 export const NutritionMatchSchema = z.object({
-  grams: z.number().finite().nonnegative(),
-  nutrients: NutrientTotalsSchema,
+  grams: z.number().finite().nonnegative().max(MAX_NUTRITION_LINE_GRAMS),
+  nutrients: NutritionDensitySchema,
   sourceId: z.string().trim().min(1),
   sourceName: z.string().trim().min(1),
 }).strict();

@@ -1,18 +1,24 @@
 import { z } from 'zod';
 
-import { IngredientInputSchema } from '../../../src/domain/ingredients.ts';
-import { calculateNutrition } from '../../../src/domain/nutrition.ts';
+import {
+  IngredientInputSchema,
+  normalizeIngredientName,
+  type IngredientInput,
+} from '../../../src/domain/ingredients.ts';
+import { calculateNutrition, NutritionResultSchema } from '../../../src/domain/nutrition.ts';
 import { authenticateRequest } from '../_shared/auth.ts';
 import {
   createNutritionApiProviderFromEnvironment,
 } from '../_shared/providers/nutrition-api.ts';
 import {
   NutritionProviderError,
+  NutritionMatchSchema,
   type NutritionProvider,
 } from '../_shared/providers/nutrition.ts';
 import { readBoundedBody } from '../_shared/read-body.ts';
 
 const MAX_REQUEST_BYTES = 32_768;
+const MAX_CONCURRENT_PROVIDER_LOOKUPS = 4;
 
 const QuantifiedIngredientSchema = IngredientInputSchema.extend({
   amount: z.number().finite().positive(),
@@ -48,12 +54,82 @@ class NutritionFunctionError extends Error {
 
 export interface CalculateNutritionDependencies {
   authenticate(request: Request): Promise<AuthenticatedNutritionContext | null>;
+  createQuota(context: AuthenticatedNutritionContext): NutritionQuota;
   provider: NutritionProvider;
 }
 
 export interface AuthenticatedNutritionContext {
   client: unknown;
   userId: string;
+}
+
+export interface NutritionQuota {
+  reserve(lookupCount: number): Promise<boolean>;
+}
+
+interface NutritionQuotaClient {
+  rpc(
+    name: string,
+    args: { input_lookup_count: number },
+  ): Promise<{ data: unknown; error: unknown }>;
+}
+
+export class SupabaseNutritionQuota implements NutritionQuota {
+  constructor(private readonly client: NutritionQuotaClient) {}
+
+  async reserve(lookupCount: number): Promise<boolean> {
+    const { data, error } = await this.client.rpc('reserve_nutrition_lookups', {
+      input_lookup_count: lookupCount,
+    });
+    if (error || typeof data !== 'boolean') throw new Error('QUOTA_UNAVAILABLE');
+    return data;
+  }
+}
+
+function canonicalUnit(unit: string): string {
+  return unit.normalize('NFC').trim().toLowerCase().replace(/\s+/gu, ' ');
+}
+
+function canonicalLookupKey(ingredient: IngredientInput): string {
+  return JSON.stringify([
+    normalizeIngredientName(ingredient.name),
+    ingredient.amount,
+    canonicalUnit(ingredient.unit ?? ''),
+  ]);
+}
+
+function uniqueLookups(ingredients: IngredientInput[]) {
+  const byKey = new Map<string, IngredientInput>();
+  const sourceKeys = ingredients.map((ingredient) => {
+    const key = canonicalLookupKey(ingredient);
+    if (!byKey.has(key)) byKey.set(key, ingredient);
+    return key;
+  });
+  return {
+    sourceKeys,
+    unique: [...byKey.entries()].map(([key, ingredient]) => ({ ingredient, key })),
+  };
+}
+
+async function mapWithConcurrency<Input, Output>(
+  values: Input[],
+  concurrency: number,
+  transform: (value: Input) => Promise<Output>,
+): Promise<Output[]> {
+  const results = new Array<Output>(values.length);
+  let nextIndex = 0;
+  const workers = Array.from(
+    { length: Math.min(concurrency, values.length) },
+    async () => {
+      while (nextIndex < values.length) {
+        const index = nextIndex;
+        nextIndex += 1;
+        results[index] = await transform(values[index]!);
+      }
+    },
+  );
+  await Promise.all(workers);
+  return results;
 }
 
 function jsonHeaders() {
@@ -101,13 +177,24 @@ export function createCalculateNutritionHandler(dependencies: CalculateNutrition
       if (!authenticated) throw new NutritionFunctionError('AUTH_REQUIRED');
 
       const input = await parseNutritionRequest(request);
-      const matches = await Promise.all(input.ingredients.map((ingredient) => (
-        dependencies.provider.match(ingredient)
-      )));
-      const result = calculateNutrition(matches.map((match) => ({
+      const { sourceKeys, unique } = uniqueLookups(input.ingredients);
+      const quota = dependencies.createQuota(authenticated);
+      if (!await quota.reserve(unique.length)) throw new NutritionFunctionError('RATE_LIMITED');
+
+      const uniqueMatches = await mapWithConcurrency(
+        unique,
+        MAX_CONCURRENT_PROVIDER_LOOKUPS,
+        async ({ ingredient }) => await dependencies.provider.match(ingredient),
+      );
+      const matchesByKey = new Map(unique.map(({ key }, index) => [key, uniqueMatches[index]!]));
+      const matches = sourceKeys.map((key) => matchesByKey.get(key) ?? null);
+      const validatedMatches = matches.map((match) => (
+        match === null ? null : NutritionMatchSchema.parse(match)
+      ));
+      const result = NutritionResultSchema.parse(calculateNutrition(validatedMatches.map((match) => ({
         grams: match?.grams ?? 0,
         nutrients: match?.nutrients ?? null,
-      })), input.servings);
+      })), input.servings));
       return Response.json(result, { headers: jsonHeaders(), status: 200 });
     } catch (error) {
       if (error instanceof NutritionFunctionError) return errorResponse(error.code);
@@ -125,6 +212,7 @@ const productionProvider: NutritionProvider = {
 
 const productionHandler = createCalculateNutritionHandler({
   authenticate: authenticateRequest,
+  createQuota: (context) => new SupabaseNutritionQuota(context.client as NutritionQuotaClient),
   provider: productionProvider,
 });
 

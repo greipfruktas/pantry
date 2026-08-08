@@ -73,7 +73,7 @@ describe('RecipeDetailScreen', () => {
     expect(screen.getByText('Calories: 250 per serving · 1000 full recipe')).toBeTruthy();
   });
 
-  it('debounces quantity edits and labels a complete provider result as confirmed', async () => {
+  it('debounces confirmed quantity edits and labels a complete provider result as confirmed', async () => {
     const confirmed: NutritionResult = {
       status: 'confirmed',
       totals: { calories: 310, protein: 26, carbohydrates: 2.2, fat: 22 },
@@ -92,6 +92,7 @@ describe('RecipeDetailScreen', () => {
     const amount = await screen.findByLabelText('Amount for egg');
 
     fireEvent.changeText(amount, '2');
+    fireEvent.press(screen.getByLabelText('Confirm egg quantity'));
 
     await waitFor(() => expect(calculateNutrition).toHaveBeenCalledWith(
       [{ amount: 2, name: 'egg', unit: 'each' }],
@@ -118,8 +119,10 @@ describe('RecipeDetailScreen', () => {
     const amount = await screen.findByLabelText('Amount for egg');
 
     fireEvent.changeText(amount, '2');
+    fireEvent.press(screen.getByLabelText('Confirm egg quantity'));
     await waitFor(() => expect(calculateNutrition).toHaveBeenCalledTimes(1));
     fireEvent.changeText(amount, '3');
+    fireEvent.press(screen.getByLabelText('Confirm egg quantity'));
     await waitFor(() => expect(calculateNutrition).toHaveBeenCalledTimes(2));
 
     await act(async () => second.resolve({
@@ -161,6 +164,7 @@ describe('RecipeDetailScreen', () => {
     const amount = await screen.findByLabelText('Amount for egg');
 
     fireEvent.changeText(amount, '2');
+    fireEvent.press(screen.getByLabelText('Confirm egg quantity'));
     await waitFor(() => expect(calculateNutrition).toHaveBeenCalledTimes(1));
     fireEvent.press(screen.getByLabelText('Increase servings'));
 
@@ -195,5 +199,157 @@ describe('RecipeDetailScreen', () => {
     expect(await screen.findByText('Incomplete')).toBeTruthy();
     expect(screen.getByText('Unmatched: mystery leaf')).toBeTruthy();
     expect(screen.queryByText(/Calories:/u)).toBeNull();
+  });
+
+  it('requires explicit confirmation even when generated amount and unit are valid', async () => {
+    const calculateNutrition = vi.fn().mockResolvedValue({
+      status: 'confirmed',
+      totals: { calories: 155, protein: 13, carbohydrates: 1.1, fat: 11 },
+      perServing: { calories: 77.5, protein: 6.5, carbohydrates: 0.55, fat: 5.5 },
+      unmatched: [],
+    });
+    render(
+      <RecipeDetailScreen
+        calculateNutrition={calculateNutrition}
+        debounceMs={1}
+        loadRecipe={async () => estimatedRecipe()}
+        recipeId="11111111-1111-4111-8111-111111111111"
+      />,
+    );
+
+    expect(await screen.findByText('Estimated')).toBeTruthy();
+    expect(calculateNutrition).not.toHaveBeenCalled();
+    fireEvent.press(screen.getByLabelText('Confirm egg quantity'));
+
+    await waitFor(() => expect(calculateNutrition).toHaveBeenCalledWith(
+      [{ amount: 1, name: 'egg', unit: 'each' }],
+      2,
+    ));
+    expect(await screen.findByText('Based on confirmed quantities')).toBeTruthy();
+  });
+
+  it('excludes an unselected optional line from confirmation and calculation', async () => {
+    const recipe = estimatedRecipe();
+    recipe.ingredients = [
+      { amount: 1, name: 'egg', unit: 'each' },
+      { amount: 5, classification: 'optional', name: 'chili oil', unit: 'ml' },
+    ];
+    const calculateNutrition = vi.fn().mockResolvedValue({
+      status: 'confirmed',
+      totals: { calories: 155, protein: 13, carbohydrates: 1.1, fat: 11 },
+      perServing: { calories: 77.5, protein: 6.5, carbohydrates: 0.55, fat: 5.5 },
+      unmatched: [],
+    });
+    render(
+      <RecipeDetailScreen
+        calculateNutrition={calculateNutrition}
+        debounceMs={1}
+        loadRecipe={async () => recipe}
+        recipeId="11111111-1111-4111-8111-111111111111"
+      />,
+    );
+
+    expect(await screen.findByText('Not included')).toBeTruthy();
+    fireEvent.press(screen.getByLabelText('Confirm egg quantity'));
+
+    await waitFor(() => expect(calculateNutrition).toHaveBeenCalledWith(
+      [{ amount: 1, name: 'egg', unit: 'each' }],
+      2,
+    ));
+    expect(screen.queryByLabelText('Confirm chili oil quantity')).toBeNull();
+  });
+
+  it('preserves partial decimal text and normalizes a comma decimal on blur', async () => {
+    const calculateNutrition = vi.fn().mockResolvedValue({
+      status: 'confirmed',
+      totals: { calories: 155, protein: 13, carbohydrates: 1.1, fat: 11 },
+      perServing: { calories: 77.5, protein: 6.5, carbohydrates: 0.55, fat: 5.5 },
+      unmatched: [],
+    });
+    render(
+      <RecipeDetailScreen
+        calculateNutrition={calculateNutrition}
+        debounceMs={1}
+        loadRecipe={async () => estimatedRecipe()}
+        recipeId="11111111-1111-4111-8111-111111111111"
+      />,
+    );
+    const amount = await screen.findByLabelText('Amount for egg');
+
+    fireEvent.changeText(amount, '1.');
+    expect(screen.getByLabelText('Amount for egg').props.value).toBe('1.');
+    fireEvent(amount, 'blur');
+    expect(screen.getByLabelText('Amount for egg').props.value).toBe('1.');
+    expect(screen.getByText('Enter a valid amount for egg.')).toBeTruthy();
+
+    fireEvent.changeText(screen.getByLabelText('Amount for egg'), '1,5');
+    expect(screen.getByLabelText('Amount for egg').props.value).toBe('1,5');
+    fireEvent(screen.getByLabelText('Amount for egg'), 'blur');
+    expect(screen.getByLabelText('Amount for egg').props.value).toBe('1.5');
+    fireEvent.press(screen.getByLabelText('Confirm egg quantity'));
+
+    await waitFor(() => expect(calculateNutrition).toHaveBeenCalledWith(
+      [{ amount: 1.5, name: 'egg', unit: 'each' }],
+      2,
+    ));
+  });
+
+  it('keeps a missing unit editable and reports it until confirmation can succeed', async () => {
+    const recipe = estimatedRecipe();
+    recipe.ingredients = [{ amount: 1, name: 'egg' }];
+    const calculateNutrition = vi.fn().mockResolvedValue({
+      status: 'confirmed',
+      totals: { calories: 155, protein: 13, carbohydrates: 1.1, fat: 11 },
+      perServing: { calories: 77.5, protein: 6.5, carbohydrates: 0.55, fat: 5.5 },
+      unmatched: [],
+    });
+    render(
+      <RecipeDetailScreen
+        calculateNutrition={calculateNutrition}
+        debounceMs={1}
+        loadRecipe={async () => recipe}
+        recipeId="11111111-1111-4111-8111-111111111111"
+      />,
+    );
+
+    const unit = await screen.findByLabelText('Unit for egg');
+    fireEvent.press(screen.getByLabelText('Confirm egg quantity'));
+    expect(screen.getByText('Enter a unit for egg.')).toBeTruthy();
+    expect(calculateNutrition).not.toHaveBeenCalled();
+
+    fireEvent.changeText(unit, 'g');
+    fireEvent(unit, 'blur');
+    fireEvent.press(screen.getByLabelText('Confirm egg quantity'));
+    await waitFor(() => expect(calculateNutrition).toHaveBeenCalledWith(
+      [{ amount: 1, name: 'egg', unit: 'g' }],
+      2,
+    ));
+  });
+
+  it('cancels a debounced paid calculation when its confirmed draft is edited', async () => {
+    const calculateNutrition = vi.fn().mockResolvedValue({
+      status: 'confirmed',
+      totals: { calories: 155, protein: 13, carbohydrates: 1.1, fat: 11 },
+      perServing: { calories: 77.5, protein: 6.5, carbohydrates: 0.55, fat: 5.5 },
+      unmatched: [],
+    });
+    render(
+      <RecipeDetailScreen
+        calculateNutrition={calculateNutrition}
+        debounceMs={30}
+        loadRecipe={async () => estimatedRecipe()}
+        recipeId="11111111-1111-4111-8111-111111111111"
+      />,
+    );
+
+    const amount = await screen.findByLabelText('Amount for egg');
+    fireEvent.press(screen.getByLabelText('Confirm egg quantity'));
+    fireEvent.changeText(amount, '2');
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+
+    expect(calculateNutrition).not.toHaveBeenCalled();
+    expect(screen.getByText('Estimated')).toBeTruthy();
   });
 });

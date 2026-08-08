@@ -22,6 +22,15 @@ describe('NutritionResultSchema', () => {
       unmatched: [1],
     }).success).toBe(false);
   });
+
+  it('rejects nutrient totals beyond the supported recipe boundary', () => {
+    expect(NutritionResultSchema.safeParse({
+      status: 'confirmed',
+      totals: { calories: 1_000_001, protein: 0, carbohydrates: 0, fat: 0 },
+      perServing: { calories: 1_000_001, protein: 0, carbohydrates: 0, fat: 0 },
+      unmatched: [],
+    }).success).toBe(false);
+  });
 });
 
 describe('calculateNutrition', () => {
@@ -67,5 +76,14 @@ describe('calculateNutrition', () => {
 
   it('rejects zero servings instead of dividing by zero', () => {
     expect(() => calculateNutrition([], 0)).toThrow('INVALID_SERVINGS');
+  });
+
+  it('fails closed when valid density lines exceed the final result maximum', () => {
+    const extremeLine = {
+      grams: 100_000,
+      nutrients: { calories: 1_000, protein: 100, carbohydrates: 100, fat: 100 },
+    };
+
+    expect(() => calculateNutrition([extremeLine, extremeLine], 1)).toThrow();
   });
 });

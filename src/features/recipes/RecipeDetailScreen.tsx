@@ -1,12 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, StyleSheet, TextInput, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, View } from 'react-native';
 
 import type { IngredientInput } from '@/src/domain/ingredients';
 import type { NutritionResult } from '@/src/domain/nutrition';
+import { scaleDecimal } from '@/src/domain/nutrition';
 import { scaleRecipe, type GeneratedRecipe } from '@/src/domain/recipes';
 import { tokens } from '@/src/theme/tokens';
 import { Screen } from '@/src/ui/Screen';
 import { AppText } from '@/src/ui/Text';
+import {
+  IngredientConfirmationList,
+  type IngredientDraft,
+} from './IngredientConfirmationList';
 import { NutritionPanel } from './NutritionPanel';
 import { ServingControl } from './ServingControl';
 
@@ -35,15 +40,58 @@ function displayNumber(value: number): string {
   return value.toFixed(3).replace(/0+$/u, '').replace(/\.$/u, '');
 }
 
+function parseQuantityText(text: string): number | null {
+  const normalized = text.trim().replace(',', '.');
+  if (!/^(?:\d+|\d*\.\d+)$/u.test(normalized)) return null;
+  const amount = Number(normalized);
+  return Number.isFinite(amount) && amount > 0 ? amount : null;
+}
+
 function asEstimate(nutrition: NutritionResult): NutritionResult {
   if (nutrition.status !== 'confirmed') return nutrition;
   return { ...nutrition, status: 'estimated' };
 }
 
-function allQuantified(ingredients: IngredientInput[]): boolean {
-  return ingredients.every(({ amount, unit }) => (
-    amount !== undefined && Number.isFinite(amount) && amount > 0 && Boolean(unit?.trim())
-  ));
+function initialDrafts(ingredients: IngredientInput[]): IngredientDraft[] {
+  return ingredients.map((ingredient) => ({
+    amountText: ingredient.amount === undefined ? '' : displayNumber(ingredient.amount),
+    confirmed: false,
+    included: ingredient.classification !== 'optional',
+    unitText: ingredient.unit ?? '',
+  }));
+}
+
+function confirmedIngredients(
+  ingredients: IngredientInput[],
+  drafts: IngredientDraft[],
+): IngredientInput[] | null {
+  const selected = ingredients.flatMap((ingredient, index) => {
+    const draft = drafts[index];
+    if (!draft?.included) return [];
+    const amount = parseQuantityText(draft.amountText);
+    const unit = draft.unitText.trim();
+    if (!draft.confirmed || amount === null || !unit) return [null];
+    return [{ ...ingredient, amount, unit }];
+  });
+  if (selected.length === 0 || selected.some((ingredient) => ingredient === null)) return null;
+  return selected as IngredientInput[];
+}
+
+function includedIngredients(
+  ingredients: IngredientInput[],
+  drafts: IngredientDraft[],
+): IngredientInput[] {
+  return ingredients.flatMap((ingredient, index) => {
+    const draft = drafts[index];
+    if (!draft?.included) return [];
+    const amount = parseQuantityText(draft.amountText);
+    const unit = draft.unitText.trim();
+    return [{
+      ...ingredient,
+      amount: amount ?? ingredient.amount,
+      unit: unit || ingredient.unit,
+    }];
+  });
 }
 
 export function RecipeDetailScreen({
@@ -53,11 +101,12 @@ export function RecipeDetailScreen({
   recipeId,
 }: RecipeDetailScreenProps) {
   const [recipe, setRecipe] = useState<GeneratedRecipe | null>(null);
+  const [drafts, setDrafts] = useState<IngredientDraft[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
   const [calculationError, setCalculationError] = useState(false);
   const [calculationPending, setCalculationPending] = useState(false);
-  const [editRevision, setEditRevision] = useState(0);
+  const [confirmationRevision, setConfirmationRevision] = useState(0);
   const latestCalculation = useRef(0);
 
   useEffect(() => {
@@ -66,10 +115,12 @@ export function RecipeDetailScreen({
     setLoading(true);
     setLoadError(false);
     setRecipe(null);
-    setEditRevision(0);
+    setDrafts([]);
+    setConfirmationRevision(0);
     void loadRecipe(recipeId).then((loaded) => {
       if (!active) return;
       setRecipe({ ...loaded, nutrition: asEstimate(loaded.nutrition) });
+      setDrafts(initialDrafts(loaded.ingredients));
     }).catch(() => {
       if (active) setLoadError(true);
     }).finally(() => {
@@ -82,12 +133,12 @@ export function RecipeDetailScreen({
   }, [loadRecipe, recipeId]);
 
   useEffect(() => {
-    if (editRevision === 0 || !recipe || !allQuantified(recipe.ingredients)) {
+    const ingredients = recipe ? confirmedIngredients(recipe.ingredients, drafts) : null;
+    if (confirmationRevision === 0 || !recipe || !ingredients) {
       setCalculationPending(false);
       return;
     }
 
-    const ingredients = recipe.ingredients.map((ingredient) => ({ ...ingredient }));
     const servings = recipe.servings;
     const requestVersion = ++latestCalculation.current;
     setCalculationPending(true);
@@ -103,27 +154,131 @@ export function RecipeDetailScreen({
       });
     }, debounceMs);
     return () => clearTimeout(timeout);
-  }, [calculateNutrition, debounceMs, editRevision]);
+  }, [calculateNutrition, confirmationRevision, debounceMs]);
 
-  function changeServings(servings: number) {
+  function invalidateConfirmedNutrition() {
     latestCalculation.current += 1;
     setCalculationPending(false);
-    setRecipe((current) => current ? scaleRecipe(current, servings) : current);
-    setEditRevision((revision) => revision === 0 ? 0 : revision + 1);
+    setCalculationError(false);
+    setConfirmationRevision((revision) => revision === 0 ? 0 : revision + 1);
+    setRecipe((current) => current
+      ? { ...current, nutrition: asEstimate(current.nutrition) }
+      : current);
+  }
+
+  function updateIngredient(index: number, values: Pick<IngredientInput, 'amount' | 'unit'>) {
+    setRecipe((current) => current ? {
+      ...current,
+      ingredients: current.ingredients.map((ingredient, ingredientIndex) => (
+        ingredientIndex === index ? { ...ingredient, ...values } : ingredient
+      )),
+    } : current);
+  }
+
+  function changeServings(servings: number) {
+    if (!recipe) return;
+    latestCalculation.current += 1;
+    setCalculationPending(false);
+    const baseServings = recipe.servings;
+    setRecipe(scaleRecipe(recipe, servings));
+    setDrafts((current) => current.map((draft) => {
+      const amount = parseQuantityText(draft.amountText);
+      return amount === null ? draft : {
+        ...draft,
+        amountText: displayNumber(scaleDecimal(amount, servings, baseServings)),
+      };
+    }));
+    setConfirmationRevision((revision) => revision === 0 ? 0 : revision + 1);
   }
 
   function changeAmount(index: number, text: string) {
-    latestCalculation.current += 1;
-    const parsed = text.trim() === '' ? undefined : Number(text);
-    const amount = parsed !== undefined && Number.isFinite(parsed) && parsed >= 0 ? parsed : undefined;
-    setRecipe((current) => {
-      if (!current) return current;
-      const ingredients = current.ingredients.map((ingredient, ingredientIndex) => (
-        ingredientIndex === index ? { ...ingredient, amount } : ingredient
-      ));
-      return { ...current, ingredients, nutrition: asEstimate(current.nutrition) };
-    });
-    setEditRevision((revision) => revision + 1);
+    invalidateConfirmedNutrition();
+    setDrafts((current) => current.map((draft, draftIndex) => draftIndex === index
+      ? { ...draft, amountError: undefined, amountText: text, confirmed: false }
+      : draft));
+  }
+
+  function blurAmount(index: number) {
+    const draft = drafts[index];
+    const ingredient = recipe?.ingredients[index];
+    if (!draft || !ingredient) return;
+    const amount = parseQuantityText(draft.amountText);
+    invalidateConfirmedNutrition();
+    if (amount === null) {
+      setDrafts((current) => current.map((value, draftIndex) => draftIndex === index
+        ? { ...value, amountError: `Enter a valid amount for ${ingredient.name}.`, confirmed: false }
+        : value));
+      return;
+    }
+    setDrafts((current) => current.map((value, draftIndex) => draftIndex === index
+      ? { ...value, amountError: undefined, amountText: displayNumber(amount), confirmed: false }
+      : value));
+    updateIngredient(index, { amount, unit: ingredient.unit });
+  }
+
+  function changeUnit(index: number, text: string) {
+    invalidateConfirmedNutrition();
+    setDrafts((current) => current.map((draft, draftIndex) => draftIndex === index
+      ? { ...draft, confirmed: false, unitError: undefined, unitText: text }
+      : draft));
+  }
+
+  function blurUnit(index: number) {
+    const draft = drafts[index];
+    const ingredient = recipe?.ingredients[index];
+    if (!draft || !ingredient) return;
+    const unit = draft.unitText.trim();
+    invalidateConfirmedNutrition();
+    if (!unit) {
+      setDrafts((current) => current.map((value, draftIndex) => draftIndex === index
+        ? { ...value, confirmed: false, unitError: `Enter a unit for ${ingredient.name}.` }
+        : value));
+      return;
+    }
+    setDrafts((current) => current.map((value, draftIndex) => draftIndex === index
+      ? { ...value, confirmed: false, unitError: undefined, unitText: unit }
+      : value));
+    updateIngredient(index, { amount: ingredient.amount, unit });
+  }
+
+  function confirmIngredient(index: number) {
+    const draft = drafts[index];
+    const ingredient = recipe?.ingredients[index];
+    if (!draft || !ingredient || !draft.included) return;
+    const amount = parseQuantityText(draft.amountText);
+    const unit = draft.unitText.trim();
+    invalidateConfirmedNutrition();
+    if (amount === null || !unit) {
+      setDrafts((current) => current.map((value, draftIndex) => draftIndex === index
+        ? {
+          ...value,
+          amountError: amount === null ? `Enter a valid amount for ${ingredient.name}.` : undefined,
+          confirmed: false,
+          unitError: !unit ? `Enter a unit for ${ingredient.name}.` : undefined,
+        }
+        : value));
+      return;
+    }
+    updateIngredient(index, { amount, unit });
+    setDrafts((current) => current.map((value, draftIndex) => draftIndex === index
+      ? {
+        ...value,
+        amountError: undefined,
+        amountText: displayNumber(amount),
+        confirmed: true,
+        unitError: undefined,
+        unitText: unit,
+      }
+      : value));
+    setConfirmationRevision((revision) => revision + 1);
+  }
+
+  function toggleIncluded(index: number) {
+    invalidateConfirmedNutrition();
+    setDrafts((current) => current.map((draft, draftIndex) => draftIndex === index
+      ? { ...draft, confirmed: false, included: !draft.included }
+      : draft));
+    setConfirmationRevision((revision) => revision + 1);
   }
 
   if (loading) {
@@ -143,6 +298,7 @@ export function RecipeDetailScreen({
     );
   }
 
+  const selectedIngredients = includedIngredients(recipe.ingredients, drafts);
   return (
     <Screen contentContainerStyle={styles.content}>
       <View style={styles.hero}>
@@ -152,28 +308,16 @@ export function RecipeDetailScreen({
       </View>
 
       <ServingControl onChange={changeServings} servings={recipe.servings} />
-
-      <View style={styles.card}>
-        <AppText variant="label">Ingredients</AppText>
-        {recipe.ingredients.map((ingredient, index) => (
-          <View key={`${ingredient.name}-${index}`} style={styles.ingredientRow}>
-            <View style={styles.ingredientName}>
-              <AppText variant="label">{ingredient.name}</AppText>
-              {ingredient.classification === 'optional'
-                ? <AppText color="muted">Optional addition</AppText>
-                : null}
-            </View>
-            <TextInput
-              accessibilityLabel={`Amount for ${ingredient.name}`}
-              inputMode="decimal"
-              onChangeText={(text) => changeAmount(index, text)}
-              style={styles.amountInput}
-              value={ingredient.amount === undefined ? '' : displayNumber(ingredient.amount)}
-            />
-            <AppText color="muted">{ingredient.unit ?? 'unit needed'}</AppText>
-          </View>
-        ))}
-      </View>
+      <IngredientConfirmationList
+        drafts={drafts}
+        ingredients={recipe.ingredients}
+        onAmountBlur={blurAmount}
+        onAmountChange={changeAmount}
+        onConfirm={confirmIngredient}
+        onToggleIncluded={toggleIncluded}
+        onUnitBlur={blurUnit}
+        onUnitChange={changeUnit}
+      />
 
       <View style={styles.card}>
         <AppText variant="label">Method</AppText>
@@ -183,7 +327,7 @@ export function RecipeDetailScreen({
       </View>
 
       <NutritionPanel
-        ingredients={recipe.ingredients}
+        ingredients={selectedIngredients}
         nutrition={recipe.nutrition}
         updating={calculationPending}
       />
@@ -218,27 +362,5 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     gap: tokens.spacing.small,
     padding: tokens.spacing.medium,
-  },
-  ingredientRow: {
-    alignItems: 'center',
-    borderTopColor: tokens.colors.border,
-    borderTopWidth: 1,
-    flexDirection: 'row',
-    gap: tokens.spacing.small,
-    minHeight: 52,
-    paddingTop: tokens.spacing.small,
-  },
-  ingredientName: { flex: 1 },
-  amountInput: {
-    backgroundColor: tokens.colors.background,
-    borderColor: tokens.colors.controlBorder,
-    borderRadius: tokens.radius.small,
-    borderWidth: 1,
-    color: tokens.colors.text,
-    fontSize: tokens.typography.body,
-    minHeight: 44,
-    paddingHorizontal: tokens.spacing.small,
-    textAlign: 'right',
-    width: 72,
   },
 });
