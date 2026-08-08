@@ -33,6 +33,14 @@ function savedRecipe(overrides: Partial<UserRecipe> = {}): UserRecipe {
   };
 }
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((complete) => {
+    resolve = complete;
+  });
+  return { promise, resolve };
+}
+
 describe('recipe query hooks', () => {
   let queryClient: QueryClient;
   let wrapper: ({ children }: PropsWithChildren) => React.JSX.Element;
@@ -61,16 +69,20 @@ describe('recipe query hooks', () => {
 
   it('caches a saved snapshot for the editor route', async () => {
     const saved = savedRecipe({ id: 'saved-1' });
-    vi.mocked(repository.saveGeneratedRecipe).mockResolvedValue(saved);
+    const serverSave = deferred<UserRecipe>();
+    vi.mocked(repository.saveGeneratedRecipe).mockReturnValue(serverSave.promise);
     const { result } = renderHook(() => useRecipeMutations(), { wrapper });
 
     let save!: Promise<UserRecipe>;
     act(() => {
       save = result.current.saveGeneratedRecipe('generated-1');
     });
+    await waitFor(() => expect(result.current.saving).toBe(true));
     await act(async () => {
+      serverSave.resolve(saved);
       await save;
     });
+    await waitFor(() => expect(result.current.saving).toBe(false));
 
     expect(queryClient.getQueryData(['recipes', 'user-1', 'detail', 'saved-1'])).toEqual(saved);
   });
@@ -82,5 +94,26 @@ describe('recipe query hooks', () => {
 
     await waitFor(() => expect(result.current.data).toEqual(saved));
     expect(repository.getUserRecipe).toHaveBeenCalledWith('saved-1');
+  });
+
+  it('does not let a concurrent favorite response erase newer cooked metadata', async () => {
+    const cooked = savedRecipe({ cookedAt: '2026-08-08T09:00:00.000Z' });
+    const staleFavoriteResponse = savedRecipe({ cookedAt: null, isFavorite: true });
+    queryClient.setQueryData(['recipes', 'user-1', 'detail', cooked.id], cooked);
+    vi.mocked(repository.setFavorite).mockResolvedValue(staleFavoriteResponse);
+    const { result } = renderHook(() => useRecipeMutations(), { wrapper });
+
+    let favorite!: Promise<UserRecipe>;
+    act(() => {
+      favorite = result.current.setFavorite({ favorite: true, recipeId: cooked.id });
+    });
+    await act(async () => {
+      await favorite;
+    });
+
+    expect(queryClient.getQueryData(['recipes', 'user-1', 'detail', cooked.id])).toEqual({
+      ...cooked,
+      isFavorite: true,
+    });
   });
 });

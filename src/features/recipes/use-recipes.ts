@@ -67,6 +67,18 @@ export function useRecipeMutations() {
     queryClient.setQueryData(keys.detail(recipe.id), recipe);
   }
 
+  function cacheCooked(recipe: UserRecipe) {
+    queryClient.setQueryData<UserRecipe>(keys.detail(recipe.id), (current) => current
+      ? { ...current, cookedAt: recipe.cookedAt }
+      : recipe);
+  }
+
+  function cacheFavorite(recipe: UserRecipe) {
+    queryClient.setQueryData<UserRecipe>(keys.detail(recipe.id), (current) => current
+      ? { ...current, isFavorite: recipe.isFavorite }
+      : recipe);
+  }
+
   function refreshLists() {
     return Promise.all([
       queryClient.invalidateQueries({ queryKey: keys.history }),
@@ -93,7 +105,7 @@ export function useRecipeMutations() {
   const cookedMutation = useMutation({
     mutationFn: markCooked,
     onSuccess: (recipe) => {
-      cacheRecipe(recipe);
+      cacheCooked(recipe);
       return refreshLists();
     },
   });
@@ -102,7 +114,7 @@ export function useRecipeMutations() {
       setFavorite(recipeId, favorite)
     ),
     onSuccess: (recipe) => {
-      cacheRecipe(recipe);
+      cacheFavorite(recipe);
       return refreshLists();
     },
   });
@@ -110,6 +122,7 @@ export function useRecipeMutations() {
   return {
     markCooked: cookedMutation.mutateAsync,
     saveGeneratedRecipe: saveMutation.mutateAsync,
+    saving: saveMutation.isPending,
     setFavorite: favoriteMutation.mutateAsync,
     updateUserRecipe: updateMutation.mutateAsync,
   };
