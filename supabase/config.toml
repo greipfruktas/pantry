@@ -36,7 +36,7 @@ file_size_limit = "10MiB"
 [auth]
 enabled = true
 site_url = "http://localhost:8081"
-additional_redirect_urls = ["pantryrecipe://**", "http://localhost:8081/**"]
+additional_redirect_urls = ["pantryrecipe://auth/recovery", "http://localhost:8081/auth/recovery", "http://localhost:8081/**"]
 jwt_expiry = 3600
 enable_refresh_token_rotation = true
 refresh_token_reuse_interval = 10

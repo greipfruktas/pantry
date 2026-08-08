@@ -3,7 +3,7 @@ import type { Session, User } from '@supabase/supabase-js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { supabase } from '@/src/lib/supabase';
-import { SignInScreen } from './SignInScreen';
+import { passwordRecoveryRedirect, SignInScreen } from './SignInScreen';
 
 vi.mock('@/src/lib/supabase', () => ({
   supabase: {
@@ -12,6 +12,10 @@ vi.mock('@/src/lib/supabase', () => ({
       signInWithPassword: vi.fn(),
     },
   },
+}));
+
+vi.mock('expo-linking', () => ({
+  createURL: vi.fn(() => 'http://localhost:8081/auth/recovery'),
 }));
 
 vi.mock('react-native', async (importOriginal) => {
@@ -56,6 +60,9 @@ const authenticatedSession = {
 } satisfies Session;
 
 describe('SignInScreen', () => {
+  it('uses the registered native recovery URL on mobile', () => {
+    expect(passwordRecoveryRedirect('ios')).toBe('pantryrecipe://auth/recovery');
+  });
   beforeEach(() => {
     vi.clearAllMocks();
     signInWithPassword.mockResolvedValue({
@@ -101,6 +108,8 @@ describe('SignInScreen', () => {
     fireEvent.press(screen.getByLabelText('Reset password'));
 
     expect(await screen.findByText('Check your email for a password reset link.')).toBeTruthy();
-    expect(resetPasswordForEmail).toHaveBeenCalledWith('cook@example.com');
+    expect(resetPasswordForEmail).toHaveBeenCalledWith('cook@example.com', {
+      redirectTo: 'http://localhost:8081/auth/recovery',
+    });
   });
 });

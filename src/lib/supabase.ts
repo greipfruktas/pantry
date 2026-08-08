@@ -1,6 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createClient } from '@supabase/supabase-js';
-import { Platform } from 'react-native';
 
 export type Json = string | number | boolean | null | { [key: string]: Json | undefined } | Json[];
 
@@ -11,10 +10,16 @@ interface OwnedRow {
   updated_at: string;
 }
 
-type TableDefinition<Row, RequiredKeys extends keyof Row> = {
+type ServerManagedColumn = 'id' | 'user_id' | 'created_at' | 'updated_at';
+type ClientWritableRow<Row> = Omit<Row, ServerManagedColumn>;
+
+type TableDefinition<
+  Row,
+  RequiredKeys extends keyof ClientWritableRow<Row>,
+> = {
   Row: Row;
-  Insert: Partial<Row> & Pick<Row, RequiredKeys>;
-  Update: Partial<Row>;
+  Insert: Partial<ClientWritableRow<Row>> & Pick<ClientWritableRow<Row>, RequiredKeys>;
+  Update: Partial<ClientWritableRow<Row>>;
   Relationships: [];
 };
 
@@ -102,18 +107,18 @@ interface NutritionCalculationRow extends OwnedRow {
 export interface Database {
   public: {
     Tables: {
-      profiles: TableDefinition<ProfileRow, 'user_id'>;
-      allergy_exclusions: TableDefinition<AllergyExclusionRow, 'user_id' | 'allergen' | 'normalized_name'>;
-      dietary_preferences: TableDefinition<DietaryPreferenceRow, 'user_id' | 'preference'>;
-      pantry_items: TableDefinition<PantryItemRow, 'user_id' | 'name'>;
-      photo_scans: TableDefinition<PhotoScanRow, 'user_id' | 'storage_path'>;
-      generation_requests: TableDefinition<GenerationRequestRow, 'user_id' | 'ingredients' | 'servings'>;
-      generated_recipes: TableDefinition<GeneratedRecipeRow, 'user_id' | 'generation_request_id' | 'recipe'>;
-      user_recipes: TableDefinition<UserRecipeRow, 'user_id' | 'title' | 'servings'>;
-      user_recipe_ingredients: TableDefinition<UserRecipeIngredientRow, 'user_id' | 'user_recipe_id' | 'name'>;
-      user_recipe_steps: TableDefinition<UserRecipeStepRow, 'user_id' | 'user_recipe_id' | 'position' | 'instruction'>;
-      favorites: TableDefinition<FavoriteRow, 'user_id' | 'user_recipe_id'>;
-      nutrition_calculations: TableDefinition<NutritionCalculationRow, 'user_id' | 'user_recipe_id' | 'status'>;
+      profiles: TableDefinition<ProfileRow, never>;
+      allergy_exclusions: TableDefinition<AllergyExclusionRow, 'allergen' | 'normalized_name'>;
+      dietary_preferences: TableDefinition<DietaryPreferenceRow, 'preference'>;
+      pantry_items: TableDefinition<PantryItemRow, 'name'>;
+      photo_scans: TableDefinition<PhotoScanRow, 'storage_path'>;
+      generation_requests: TableDefinition<GenerationRequestRow, 'ingredients' | 'servings'>;
+      generated_recipes: TableDefinition<GeneratedRecipeRow, 'generation_request_id' | 'recipe'>;
+      user_recipes: TableDefinition<UserRecipeRow, 'title' | 'servings'>;
+      user_recipe_ingredients: TableDefinition<UserRecipeIngredientRow, 'user_recipe_id' | 'name'>;
+      user_recipe_steps: TableDefinition<UserRecipeStepRow, 'user_recipe_id' | 'position' | 'instruction'>;
+      favorites: TableDefinition<FavoriteRow, 'user_recipe_id'>;
+      nutrition_calculations: TableDefinition<NutritionCalculationRow, 'user_recipe_id' | 'status'>;
     };
     Views: Record<never, never>;
     Functions: Record<never, never>;
@@ -141,7 +146,9 @@ const supabaseAnonKey = requiredPublicEnvironmentVariable(
 export const supabase = createClient<Database>(supabaseUrl, supabaseAnonKey, {
   auth: {
     autoRefreshToken: true,
-    detectSessionInUrl: Platform.OS === 'web',
+    // AuthProvider handles recovery URLs on every platform so recovery state is
+    // gated before an ordinary session can be rendered.
+    detectSessionInUrl: false,
     persistSession: true,
     storage: AsyncStorage,
   },

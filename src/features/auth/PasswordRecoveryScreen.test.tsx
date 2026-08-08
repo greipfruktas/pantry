@@ -1,0 +1,58 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { supabase } from '@/src/lib/supabase';
+import { PasswordRecoveryScreen } from './PasswordRecoveryScreen';
+
+vi.mock('@/src/lib/supabase', () => ({
+  supabase: { auth: { updateUser: vi.fn() } },
+}));
+
+vi.mock('react-native', async (importOriginal) => {
+  const reactNative = await importOriginal<typeof import('react-native')>();
+  return {
+    ...reactNative,
+    ActivityIndicator: 'ActivityIndicator',
+    Pressable: 'Pressable',
+    Text: 'Text',
+    TextInput: 'TextInput',
+  };
+});
+
+vi.mock('react-native-safe-area-context', () => ({ SafeAreaView: 'SafeAreaView' }));
+
+const updateUser = vi.mocked(supabase.auth.updateUser);
+
+describe('PasswordRecoveryScreen', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    updateUser.mockResolvedValue({ data: { user: {} as never }, error: null });
+  });
+
+  it('updates the password only after matching confirmation and completes recovery', async () => {
+    const onComplete = vi.fn();
+    render(<PasswordRecoveryScreen onComplete={onComplete} />);
+
+    fireEvent.changeText(screen.getByLabelText('New password'), 'new-secret-phrase');
+    fireEvent.changeText(screen.getByLabelText('Confirm new password'), 'new-secret-phrase');
+    fireEvent.press(screen.getByLabelText('Save new password'));
+
+    await waitFor(() => {
+      expect(updateUser).toHaveBeenCalledWith({ password: 'new-secret-phrase' });
+      expect(onComplete).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('keeps recovery active when password confirmation does not match', async () => {
+    const onComplete = vi.fn();
+    render(<PasswordRecoveryScreen onComplete={onComplete} />);
+
+    fireEvent.changeText(screen.getByLabelText('New password'), 'new-secret-phrase');
+    fireEvent.changeText(screen.getByLabelText('Confirm new password'), 'different-phrase');
+    fireEvent.press(screen.getByLabelText('Save new password'));
+
+    expect(await screen.findByText('Passwords do not match.')).toBeTruthy();
+    expect(updateUser).not.toHaveBeenCalled();
+    expect(onComplete).not.toHaveBeenCalled();
+  });
+});

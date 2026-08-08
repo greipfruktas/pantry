@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { StyleSheet, TextInput } from 'react-native';
+import * as Linking from 'expo-linking';
+import { Platform, StyleSheet, TextInput } from 'react-native';
 
 import { supabase } from '@/src/lib/supabase';
 import { tokens } from '@/src/theme/tokens';
@@ -9,6 +10,12 @@ import { AppText } from '@/src/ui/Text';
 
 export interface SignInScreenProps {
   onShowSignUp: () => void;
+}
+
+export function passwordRecoveryRedirect(platform = Platform.OS): string {
+  return platform === 'web'
+    ? Linking.createURL('auth/recovery')
+    : 'pantryrecipe://auth/recovery';
 }
 
 function messageFrom(error: unknown): string {
@@ -56,7 +63,9 @@ export function SignInScreen({ onShowSignUp }: SignInScreenProps) {
 
     setSubmitting(true);
     try {
-      const { error } = await supabase.auth.resetPasswordForEmail(normalizedEmail);
+      const { error } = await supabase.auth.resetPasswordForEmail(normalizedEmail, {
+        redirectTo: passwordRecoveryRedirect(),
+      });
       if (error) {
         setErrorMessage(error.message);
       } else {

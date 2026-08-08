@@ -76,7 +76,7 @@ grant execute on function tests.get_supabase_uid(text) to authenticated;
 
 begin;
 
-select plan(2);
+select plan(6);
 
 select tests.create_supabase_user('owner');
 select tests.create_supabase_user('other');
@@ -94,6 +94,31 @@ select throws_ok(
   '42501',
   null,
   'another user cannot insert pantry items'
+);
+
+select lives_ok(
+  $$ insert into public.pantry_items(name) values ('egg') $$,
+  'authenticated inserts derive their owner without a client user_id'
+);
+
+select results_eq(
+  $$ select user_id from public.pantry_items where name = 'egg' $$,
+  $$ values (tests.get_supabase_uid('other')) $$,
+  'an authenticated insert is owned by auth.uid()'
+);
+
+select throws_ok(
+  $$ update public.pantry_items set user_id = tests.get_supabase_uid('owner') where name = 'egg' $$,
+  '42501',
+  null,
+  'authenticated clients cannot transfer row ownership'
+);
+
+select throws_ok(
+  $$ insert into public.photo_scans(storage_path) values ('wrong-owner/scan.jpg') $$,
+  '23514',
+  null,
+  'photo scan paths must begin with the authenticated owner id'
 );
 
 select * from finish();
