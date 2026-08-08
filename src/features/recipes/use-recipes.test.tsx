@@ -16,6 +16,7 @@ vi.mock('./recipe-repository', () => ({
   listFavorites: vi.fn(),
   listHistory: vi.fn(),
   markCooked: vi.fn(),
+  recalculateUserRecipeNutrition: vi.fn(),
   saveGeneratedRecipe: vi.fn(),
   setFavorite: vi.fn(),
   updateUserRecipe: vi.fn(),

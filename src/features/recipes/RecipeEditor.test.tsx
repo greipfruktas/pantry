@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { AccessibilityInfo } from 'react-native';
 import { describe, expect, it, vi } from 'vitest';
 
 import { recipeFixture } from '@/src/domain/test-fixtures';
@@ -10,6 +11,8 @@ vi.mock('react-native', async (importOriginal) => {
   return {
     ...reactNative,
     Platform: { ...reactNative.Platform, OS: 'ios' },
+    AccessibilityInfo: { setAccessibilityFocus: vi.fn() },
+    findNodeHandle: vi.fn(() => 42),
     Pressable: 'Pressable',
     Text: 'Text',
     TextInput: 'TextInput',
@@ -33,6 +36,14 @@ function savedRecipe(overrides: Partial<UserRecipe> = {}): UserRecipe {
     version: 3,
     ...overrides,
   };
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((complete) => {
+    resolve = complete;
+  });
+  return { promise, resolve };
 }
 
 describe('RecipeEditor', () => {
@@ -120,10 +131,120 @@ describe('RecipeEditor', () => {
     fireEvent.press(screen.getByLabelText('Save changes'));
 
     expect(await screen.findByText('Loading the latest version will discard your unsaved edits.')).toBeTruthy();
+    expect(AccessibilityInfo.setAccessibilityFocus).toHaveBeenCalledWith(42);
     fireEvent.press(screen.getByLabelText('Discard edits and load latest'));
 
     await waitFor(() => expect(onReload).toHaveBeenCalledTimes(1));
     expect(screen.getByLabelText('Recipe title').props.value).toBe('Latest title');
     expect(screen.getByText('Latest version loaded.')).toBeTruthy();
+  });
+
+  it('preserves edits typed while a save is in flight and rebases the next save on its version', async () => {
+    const firstSave = deferred<UserRecipe>();
+    const onSave = vi.fn()
+      .mockReturnValueOnce(firstSave.promise)
+      .mockImplementation(async (recipe: UserRecipe) => ({ ...recipe, version: 5 }));
+    render(<RecipeEditor onSave={onSave} recipe={savedRecipe()} />);
+
+    fireEvent.changeText(screen.getByLabelText('Recipe title'), 'Submitted title');
+    fireEvent.press(screen.getByLabelText('Save changes'));
+    fireEvent.changeText(screen.getByLabelText('Recipe title'), 'Newer local title');
+    firstSave.resolve(savedRecipe({ title: 'Submitted title', version: 4 }));
+
+    expect(await screen.findByText('Changes saved. Newer edits are still unsaved.')).toBeTruthy();
+    expect(screen.getByLabelText('Recipe title').props.value).toBe('Newer local title');
+    fireEvent.press(screen.getByLabelText('Save changes'));
+    await waitFor(() => expect(onSave).toHaveBeenLastCalledWith(
+      expect.objectContaining({ title: 'Newer local title' }),
+      4,
+    ));
+  });
+
+  it('does not replace or rebase a dirty draft when a newer query version arrives', async () => {
+    const initial = savedRecipe();
+    const onSave = vi.fn().mockRejectedValue(
+      Object.assign(new Error('RECIPE_CONFLICT'), { code: 'RECIPE_CONFLICT' }),
+    );
+    const view = render(<RecipeEditor onSave={onSave} recipe={initial} />);
+    fireEvent.changeText(screen.getByLabelText('Recipe title'), 'Dirty local title');
+
+    view.rerender(<RecipeEditor
+      onSave={onSave}
+      recipe={savedRecipe({ title: 'Remote title', version: 4 })}
+    />);
+
+    expect(screen.getByLabelText('Recipe title').props.value).toBe('Dirty local title');
+    fireEvent.press(screen.getByLabelText('Save changes'));
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith(
+      expect.objectContaining({ title: 'Dirty local title' }),
+      3,
+    ));
+  });
+
+  it('recalculates nutrition after a material edit and shows incomplete provenance', async () => {
+    const onSave = vi.fn().mockResolvedValue(savedRecipe({
+      ingredients: [{ amount: 3, name: 'tomato', unit: 'each' }],
+      nutrition: { status: 'incomplete', totals: null, perServing: null, unmatched: [0] },
+      version: 4,
+    }));
+    const recalculation = deferred<UserRecipe>();
+    render(
+      <RecipeEditor
+        onRecalculateNutrition={() => recalculation.promise}
+        onSave={onSave}
+        recipe={savedRecipe()}
+      />,
+    );
+    fireEvent.changeText(screen.getByLabelText('Ingredient 1 amount'), '3');
+    fireEvent.press(screen.getByLabelText('Save changes'));
+
+    expect(await screen.findByText('Recalculating nutrition…')).toBeTruthy();
+    recalculation.resolve(savedRecipe({
+      ingredients: [{ amount: 3, name: 'tomato', unit: 'each' }],
+      nutrition: { status: 'incomplete', totals: null, perServing: null, unmatched: [0] },
+      version: 4,
+    }));
+
+    expect(await screen.findByText('Changes saved. Nutrition is incomplete.')).toBeTruthy();
+    expect(screen.getByText('No complete nutrient total is available.')).toBeTruthy();
+    expect(screen.getByText(/Unmatched:/u)).toBeTruthy();
+  });
+
+  it('keeps the saved edit and shows a retryable error when nutrition recalculation fails', async () => {
+    const onSave = vi.fn().mockResolvedValue(savedRecipe({
+      ingredients: [{ amount: 3, name: 'tomato', unit: 'each' }],
+      nutrition: { status: 'incomplete', totals: null, perServing: null, unmatched: [0] },
+      version: 4,
+    }));
+    const onRecalculateNutrition = vi.fn()
+      .mockRejectedValueOnce(new Error('unavailable'))
+      .mockResolvedValueOnce(savedRecipe({
+        ingredients: [{ amount: 3, name: 'tomato', unit: 'each' }],
+        nutrition: {
+          status: 'confirmed',
+          totals: { calories: 60, protein: 3, carbohydrates: 12, fat: 0 },
+          perServing: { calories: 30, protein: 1.5, carbohydrates: 6, fat: 0 },
+          unmatched: [],
+        },
+        version: 5,
+      }));
+    render(
+      <RecipeEditor
+        onRecalculateNutrition={onRecalculateNutrition}
+        onSave={onSave}
+        recipe={savedRecipe()}
+      />,
+    );
+    fireEvent.changeText(screen.getByLabelText('Ingredient 1 amount'), '3');
+    fireEvent.press(screen.getByLabelText('Save changes'));
+
+    expect(await screen.findByText(
+      'Changes saved, but nutrition recalculation failed. Save again to retry.',
+    )).toBeTruthy();
+    expect(screen.getByLabelText('Ingredient 1 amount').props.value).toBe('3');
+    expect(screen.getByText('No complete nutrient total is available.')).toBeTruthy();
+    fireEvent.press(screen.getByLabelText('Save changes'));
+    expect(await screen.findByText('Changes saved. Nutrition updated.')).toBeTruthy();
+    expect(onRecalculateNutrition).toHaveBeenCalledTimes(2);
   });
 });

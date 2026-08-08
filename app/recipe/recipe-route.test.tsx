@@ -15,6 +15,8 @@ vi.mock('react-native', async (importOriginal) => {
   const reactNative = await importOriginal<typeof import('react-native')>();
   return {
     ...reactNative,
+    AccessibilityInfo: { setAccessibilityFocus: vi.fn() },
+    findNodeHandle: vi.fn(() => 42),
     Platform: { ...reactNative.Platform, OS: 'ios' },
     Pressable: 'Pressable',
     Text: 'Text',
@@ -30,6 +32,7 @@ vi.mock('@/src/features/recipes/recipe-repository', () => ({
   listFavorites: vi.fn(),
   listHistory: vi.fn(),
   markCooked: vi.fn(),
+  recalculateUserRecipeNutrition: vi.fn(),
   saveGeneratedRecipe: vi.fn(),
   setFavorite: vi.fn(),
   updateUserRecipe: vi.fn(),
@@ -118,5 +121,42 @@ describe('SavedRecipeRoute', () => {
     expect(await screen.findByText('We couldn’t load the latest version. Your edits are still here.')).toBeTruthy();
     expect(screen.getByLabelText('Recipe title').props.value).toBe('Keep my stale draft');
     expect(screen.queryByText('Recipe unavailable')).toBeNull();
+  });
+
+  it('recalculates a material edit through the saved nutrition boundary', async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { mutations: { retry: false }, queries: { retry: false } },
+    });
+    const incomplete = savedRecipe({
+      ingredients: [{ amount: 3, name: 'tomato', unit: 'each' }],
+      nutrition: { status: 'incomplete', totals: null, perServing: null, unmatched: [0] },
+      version: 4,
+    });
+    const confirmed = savedRecipe({
+      ingredients: incomplete.ingredients,
+      nutrition: {
+        status: 'confirmed',
+        totals: { calories: 60, protein: 3, carbohydrates: 12, fat: 0 },
+        perServing: { calories: 30, protein: 1.5, carbohydrates: 6, fat: 0 },
+        unmatched: [],
+      },
+      version: 4,
+    });
+    vi.mocked(repository.getUserRecipe).mockResolvedValue(savedRecipe());
+    vi.mocked(repository.updateUserRecipe).mockResolvedValue(incomplete);
+    vi.mocked(repository.recalculateUserRecipeNutrition).mockResolvedValue(confirmed);
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <SavedRecipeRoute recipeId="11111111-1111-4111-8111-111111111111" />
+      </QueryClientProvider>,
+    );
+
+    fireEvent.changeText(await screen.findByLabelText('Ingredient 1 amount'), '3');
+    fireEvent.press(screen.getByLabelText('Save changes'));
+
+    expect(await screen.findByText('Changes saved. Nutrition updated.')).toBeTruthy();
+    expect(repository.recalculateUserRecipeNutrition).toHaveBeenCalledWith(confirmed.id, 4);
+    expect(screen.getByText('Based on confirmed quantities')).toBeTruthy();
   });
 });

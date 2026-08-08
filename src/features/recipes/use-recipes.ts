@@ -7,6 +7,7 @@ import {
   listFavorites,
   listHistory,
   markCooked,
+  recalculateUserRecipeNutrition,
   saveGeneratedRecipe,
   setFavorite,
   updateUserRecipe,
@@ -119,6 +120,15 @@ export function useRecipeMutations() {
       return refreshLists();
     },
   });
+  const nutritionMutation = useMutation({
+    mutationFn: ({ recipeId, version }: { recipeId: string; version: number }) => (
+      recalculateUserRecipeNutrition(recipeId, version)
+    ),
+    onSuccess: (recipe) => {
+      cacheEditedRecipe(recipe);
+      return refreshLists();
+    },
+  });
   const favoriteMutation = useMutation({
     mutationFn: ({ favorite, recipeId }: { favorite: boolean; recipeId: string }) => (
       setFavorite(recipeId, favorite)
@@ -131,6 +141,10 @@ export function useRecipeMutations() {
 
   return {
     markCooked: cookedMutation.mutateAsync,
+    recalculateNutrition: async (input: { recipeId: string; version: number }) => {
+      const updated = await nutritionMutation.mutateAsync(input);
+      return queryClient.getQueryData<UserRecipe>(keys.detail(updated.id)) ?? updated;
+    },
     saveGeneratedRecipe: saveMutation.mutateAsync,
     saving: saveMutation.isPending,
     setFavorite: favoriteMutation.mutateAsync,

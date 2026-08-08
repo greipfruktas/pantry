@@ -47,6 +47,7 @@ export function SavedRecipeRoute({ recipeId }: { recipeId: string }) {
     <RecipeEditor
       onFavoriteChange={(favorite) => mutations.setFavorite({ favorite, recipeId })}
       onMarkCooked={() => mutations.markCooked(recipeId)}
+      onRecalculateNutrition={(_, version) => mutations.recalculateNutrition({ recipeId, version })}
       onReload={async () => {
         const latest = await query.refetch({ throwOnError: true });
         if (!latest.data) throw new Error('RECIPE_UNAVAILABLE');

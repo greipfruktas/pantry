@@ -1,4 +1,5 @@
 import { UserRecipeSchema, type UserRecipe } from '@/src/domain/recipes';
+import { NutritionResultSchema } from '@/src/domain/nutrition';
 import type { Json } from '@/src/lib/supabase';
 import { supabase } from '@/src/lib/supabase';
 
@@ -42,11 +43,23 @@ function editableSnapshot(recipe: UserRecipe): Json {
     id: recipe.id,
     ingredients: recipe.ingredients as Json,
     notes: recipe.notes,
-    nutrition: recipe.nutrition as Json,
     servings: recipe.servings,
     steps: recipe.steps,
     title: recipe.title,
   };
+}
+
+export async function recalculateUserRecipeNutrition(
+  recipeId: string,
+  version: number,
+): Promise<UserRecipe> {
+  const { data, error } = await supabase.functions.invoke('calculate-nutrition', {
+    body: { recipeId, version },
+  });
+  if (error || !NutritionResultSchema.safeParse(data).success) {
+    throw new Error('NUTRITION_UNAVAILABLE');
+  }
+  return await getUserRecipe(recipeId);
 }
 
 export async function getUserRecipe(recipeId: string): Promise<UserRecipe> {
@@ -102,6 +115,7 @@ export const recipeRepository = {
   listFavorites,
   listHistory,
   markCooked,
+  recalculateUserRecipeNutrition,
   saveGeneratedRecipe,
   setFavorite,
   updateUserRecipe,

@@ -7,13 +7,14 @@ import {
   listFavorites,
   listHistory,
   markCooked,
+  recalculateUserRecipeNutrition,
   saveGeneratedRecipe,
   setFavorite,
   updateUserRecipe,
 } from './recipe-repository';
 
 vi.mock('@/src/lib/supabase', () => ({
-  supabase: { rpc: vi.fn() },
+  supabase: { functions: { invoke: vi.fn() }, rpc: vi.fn() },
 }));
 
 function savedRecipe(overrides: Partial<UserRecipe> = {}): UserRecipe {
@@ -53,12 +54,34 @@ describe('recipe repository', () => {
         id: recipe.id,
         ingredients: recipe.ingredients,
         notes: 'Serve with toast.',
-        nutrition: recipe.nutrition,
         servings: recipe.servings,
         steps: recipe.steps,
         title: 'My version',
       },
     });
+  });
+
+  it('recalculates through the authenticated Edge boundary and reloads only persisted nutrition', async () => {
+    const updated = savedRecipe({
+      nutrition: {
+        status: 'confirmed',
+        totals: { calories: 100, protein: 5, carbohydrates: 10, fat: 2 },
+        perServing: { calories: 50, protein: 2.5, carbohydrates: 5, fat: 1 },
+        unmatched: [],
+      },
+      version: 4,
+    });
+    vi.mocked(supabase.functions.invoke).mockResolvedValue({
+      data: updated.nutrition,
+      error: null,
+    } as never);
+    vi.mocked(supabase.rpc).mockResolvedValue({ data: updated, error: null } as never);
+
+    await expect(recalculateUserRecipeNutrition(updated.id, 4)).resolves.toEqual(updated);
+    expect(supabase.functions.invoke).toHaveBeenCalledWith('calculate-nutrition', {
+      body: { recipeId: updated.id, version: 4 },
+    });
+    expect(supabase.rpc).toHaveBeenCalledWith('get_user_recipe', { recipe_id: updated.id });
   });
 
   it('normalizes every stale update failure to the stable RECIPE_CONFLICT code', async () => {

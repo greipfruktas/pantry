@@ -7,6 +7,7 @@ import {
   createCalculateNutritionHandler,
   SupabaseNutritionQuota,
   type NutritionQuota,
+  type SavedRecipeNutritionStore,
 } from './index.ts';
 
 type TestRegistrar = (name: string, test: () => void | Promise<void>) => void;
@@ -307,4 +308,140 @@ testCase('production quota reserves the unique lookup count through the authenti
     args: { input_lookup_count: 3 },
     name: 'reserve_nutrition_lookups',
   }]);
+});
+
+testCase('saved recipe mode loads server-owned inputs and persists validated nutrition provenance', async () => {
+  const events: string[] = [];
+  const persisted: Parameters<SavedRecipeNutritionStore['persist']>[0][] = [];
+  const store: SavedRecipeNutritionStore = {
+    load: async (recipeId) => {
+      events.push(`load:${recipeId}`);
+      return {
+        ingredients: [{ amount: 2, name: 'server egg', unit: 'each' }],
+        servings: 2,
+        version: 4,
+      };
+    },
+    persist: async (input) => {
+      events.push('persist');
+      persisted.push(input);
+      return true;
+    },
+  };
+  const handler = createCalculateNutritionHandler({
+    authenticate: async () => ({ client: {}, userId: 'user-1' }),
+    createQuota: () => ({ reserve: async () => true }),
+    createSavedRecipeStore: () => store,
+    provider: providerMatching(async (ingredient) => {
+      events.push(`provider:${ingredient.name}`);
+      return {
+        grams: 100,
+        nutrients: { calories: 155, protein: 13, carbohydrates: 1.1, fat: 11 },
+        sourceId: 'food-egg',
+        sourceName: 'Whole egg',
+      };
+    }),
+  });
+
+  const response = await handler(request({
+    recipeId: '11111111-1111-4111-8111-111111111111',
+    version: 4,
+  }));
+
+  assert.equal(response.status, 200);
+  assert.deepEqual(events, [
+    'load:11111111-1111-4111-8111-111111111111',
+    'provider:server egg',
+    'persist',
+  ]);
+  assert.deepEqual(persisted, [{
+    expectedVersion: 4,
+    matches: [{
+      grams: 100,
+      nutrients: { calories: 155, protein: 13, carbohydrates: 1.1, fat: 11 },
+      sourceId: 'food-egg',
+      sourceName: 'Whole egg',
+    }],
+    nutrition: {
+      status: 'confirmed',
+      totals: { calories: 155, protein: 13, carbohydrates: 1.1, fat: 11 },
+      perServing: { calories: 77.5, protein: 6.5, carbohydrates: 0.55, fat: 5.5 },
+      unmatched: [],
+    },
+    recipeId: '11111111-1111-4111-8111-111111111111',
+    userId: 'user-1',
+  }]);
+});
+
+testCase('saved recipe mode persists incomplete provenance without nutrient values', async () => {
+  let persisted: Parameters<SavedRecipeNutritionStore['persist']>[0] | undefined;
+  const handler = createCalculateNutritionHandler({
+    authenticate: async () => ({ client: {}, userId: 'user-1' }),
+    createQuota: () => ({ reserve: async () => true }),
+    createSavedRecipeStore: () => ({
+      load: async () => ({
+        ingredients: [{ amount: 1, name: 'mystery leaf', unit: 'handful' }],
+        servings: 2,
+        version: 7,
+      }),
+      persist: async (input) => {
+        persisted = input;
+        return true;
+      },
+    }),
+    provider: providerMatching(async () => null),
+  });
+
+  const response = await handler(request({
+    recipeId: '11111111-1111-4111-8111-111111111111',
+    version: 7,
+  }));
+
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), {
+    status: 'incomplete', totals: null, perServing: null, unmatched: [0],
+  });
+  assert.deepEqual(persisted?.nutrition, {
+    status: 'incomplete', totals: null, perServing: null, unmatched: [0],
+  });
+  assert.deepEqual(persisted?.matches, [null]);
+});
+
+testCase('saved recipe mode persists missing quantities as incomplete without a paid lookup', async () => {
+  let providerCalled = false;
+  let reserveCalled = false;
+  let persisted: Parameters<SavedRecipeNutritionStore['persist']>[0] | undefined;
+  const handler = createCalculateNutritionHandler({
+    authenticate: async () => ({ client: {}, userId: 'user-1' }),
+    createQuota: () => ({
+      reserve: async () => {
+        reserveCalled = true;
+        return true;
+      },
+    }),
+    createSavedRecipeStore: () => ({
+      load: async () => ({ ingredients: [{ name: 'tomato' }], servings: 2, version: 8 }),
+      persist: async (input) => {
+        persisted = input;
+        return true;
+      },
+    }),
+    provider: providerMatching(async () => {
+      providerCalled = true;
+      return null;
+    }),
+  });
+
+  const response = await handler(request({
+    recipeId: '11111111-1111-4111-8111-111111111111',
+    version: 8,
+  }));
+
+  assert.equal(response.status, 200);
+  assert.equal(providerCalled, false);
+  assert.equal(reserveCalled, false);
+  assert.deepEqual(await response.json(), {
+    status: 'incomplete', totals: null, perServing: null, unmatched: [0],
+  });
+  assert.deepEqual(persisted?.matches, [null]);
 });

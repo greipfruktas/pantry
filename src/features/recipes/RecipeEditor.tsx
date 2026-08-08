@@ -1,8 +1,16 @@
-import { useEffect, useState } from 'react';
-import { StyleSheet, TextInput, View } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import {
+  AccessibilityInfo,
+  findNodeHandle,
+  Platform,
+  StyleSheet,
+  TextInput,
+  View,
+} from 'react-native';
 
 import type { IngredientInput } from '@/src/domain/ingredients';
 import type { UserRecipe } from '@/src/domain/recipes';
+import { NutritionPanel } from './NutritionPanel';
 import { tokens } from '@/src/theme/tokens';
 import { AppButton } from '@/src/ui/Button';
 import { Screen } from '@/src/ui/Screen';
@@ -20,6 +28,7 @@ interface IngredientDraft {
 export interface RecipeEditorProps {
   onFavoriteChange?: (favorite: boolean) => Promise<UserRecipe>;
   onMarkCooked?: () => Promise<UserRecipe>;
+  onRecalculateNutrition?: (recipeId: string, version: number) => Promise<UserRecipe>;
   onReload?: () => Promise<UserRecipe>;
   onSave: (recipe: UserRecipe, version: number) => Promise<UserRecipe>;
   recipe: UserRecipe;
@@ -54,9 +63,17 @@ function isConflict(error: unknown): boolean {
     || ('message' in error && String(error.message).includes(RECIPE_CONFLICT));
 }
 
+function materialSignature(servings: number, ingredients: IngredientInput[]): string {
+  return JSON.stringify({
+    ingredients: ingredients.map(({ amount, name, unit }) => ({ amount, name, unit })),
+    servings,
+  });
+}
+
 export function RecipeEditor({
   onFavoriteChange,
   onMarkCooked,
+  onRecalculateNutrition,
   onReload,
   onSave,
   recipe,
@@ -74,6 +91,15 @@ export function RecipeEditor({
   const [favoriting, setFavoriting] = useState(false);
   const [conflicted, setConflicted] = useState(false);
   const [reloading, setReloading] = useState(false);
+  const [recalculating, setRecalculating] = useState(false);
+  const [nutritionRetryNeeded, setNutritionRetryNeeded] = useState(false);
+  const draftRevisionRef = useRef(0);
+  const savingRef = useRef(false);
+  const conflictButtonRef = useRef<View>(null);
+
+  function markDraftChanged() {
+    draftRevisionRef.current += 1;
+  }
 
   function replaceDraft(updated: UserRecipe) {
     setPersisted(updated);
@@ -82,25 +108,44 @@ export function RecipeEditor({
     setIngredients(ingredientDrafts(updated.ingredients));
     setSteps(updated.steps);
     setNotes(updated.notes ?? '');
+    draftRevisionRef.current = 0;
   }
 
   useEffect(() => {
-    replaceDraft(recipe);
+    if (
+      recipe.id !== persisted.id
+      || (draftRevisionRef.current === 0 && !savingRef.current && !conflicted)
+    ) {
+      replaceDraft(recipe);
+    }
   }, [recipe.id, recipe.version]);
 
   useEffect(() => {
-    setPersisted((current) => current.id === recipe.id && current.version === recipe.version
+    setPersisted((current) => current.id === recipe.id
       ? { ...current, cookedAt: recipe.cookedAt, isFavorite: recipe.isFavorite }
       : recipe);
   }, [recipe.cookedAt, recipe.id, recipe.isFavorite, recipe.version]);
 
+  useEffect(() => {
+    if (!conflicted) return;
+    const target = conflictButtonRef.current as View & { focus?: () => void };
+    if (Platform.OS === 'web') {
+      target?.focus?.();
+      return;
+    }
+    const handle = findNodeHandle(conflictButtonRef.current);
+    if (handle !== null) AccessibilityInfo.setAccessibilityFocus(handle);
+  }, [conflicted]);
+
   function updateIngredient(index: number, patch: Partial<IngredientDraft>) {
+    markDraftChanged();
     setIngredients((current) => current.map((ingredient, ingredientIndex) => (
       ingredientIndex === index ? { ...ingredient, ...patch } : ingredient
     )));
   }
 
   function updateStep(index: number, instruction: string) {
+    markDraftChanged();
     setSteps((current) => current.map((step, stepIndex) => stepIndex === index ? instruction : step));
   }
 
@@ -131,12 +176,48 @@ export function RecipeEditor({
       steps: parsedSteps,
       title: title.trim(),
     };
+    const submittedRevision = draftRevisionRef.current;
+    const materialChanged = materialSignature(draft.servings, draft.ingredients)
+      !== materialSignature(persisted.servings, persisted.ingredients);
+    const shouldRecalculate = Boolean(
+      onRecalculateNutrition && (materialChanged || nutritionRetryNeeded),
+    );
     setSaving(true);
+    savingRef.current = true;
     try {
       const updated = await onSave(draft, persisted.version);
-      replaceDraft(updated);
+      let finalRecipe = updated;
+      setPersisted(updated);
       setConflicted(false);
-      setStatus('Changes saved.');
+      if (shouldRecalculate && onRecalculateNutrition) {
+        setRecalculating(true);
+        setStatus('Recalculating nutrition…');
+        try {
+          finalRecipe = await onRecalculateNutrition(updated.id, updated.version);
+          setPersisted(finalRecipe);
+          setNutritionRetryNeeded(false);
+        } catch {
+          if (draftRevisionRef.current === submittedRevision) replaceDraft(updated);
+          setError('Changes saved, but nutrition recalculation failed. Save again to retry.');
+          setNutritionRetryNeeded(true);
+          setStatus(null);
+          return;
+        } finally {
+          setRecalculating(false);
+        }
+      }
+
+      const hasNewerEdits = draftRevisionRef.current !== submittedRevision;
+      if (!hasNewerEdits) replaceDraft(finalRecipe);
+      if (hasNewerEdits) {
+        setStatus('Changes saved. Newer edits are still unsaved.');
+      } else if (shouldRecalculate) {
+        setStatus(finalRecipe.nutrition.status === 'incomplete'
+          ? 'Changes saved. Nutrition is incomplete.'
+          : 'Changes saved. Nutrition updated.');
+      } else {
+        setStatus('Changes saved.');
+      }
     } catch (saveError) {
       const conflict = isConflict(saveError);
       setConflicted(conflict);
@@ -145,6 +226,7 @@ export function RecipeEditor({
         : 'We couldn’t save your changes. Your edits are still here.');
     } finally {
       setSaving(false);
+      savingRef.current = false;
     }
   }
 
@@ -155,6 +237,7 @@ export function RecipeEditor({
     try {
       const latest = await onReload();
       replaceDraft(latest);
+      setNutritionRetryNeeded(false);
       setConflicted(false);
       setStatus('Latest version loaded.');
     } catch {
@@ -211,6 +294,7 @@ export function RecipeEditor({
             accessibilityLabel="Discard edits and load latest"
             loading={reloading}
             onPress={() => void loadLatest()}
+            ref={conflictButtonRef}
           >
             Discard edits and load latest
           </AppButton>
@@ -219,11 +303,22 @@ export function RecipeEditor({
       {status ? <AppText accessibilityLiveRegion="polite">{status}</AppText> : null}
 
       <View style={styles.card}>
+        <NutritionPanel
+          ingredients={persisted.ingredients}
+          nutrition={persisted.nutrition}
+          updating={recalculating}
+        />
+      </View>
+
+      <View style={styles.card}>
         <AppText variant="label">Details</AppText>
         <AppText nativeID="recipe-title-label" variant="label">Title</AppText>
         <TextInput
           accessibilityLabel="Recipe title"
-          onChangeText={setTitle}
+          onChangeText={(value) => {
+            markDraftChanged();
+            setTitle(value);
+          }}
           style={styles.input}
           value={title}
         />
@@ -231,7 +326,10 @@ export function RecipeEditor({
         <TextInput
           accessibilityLabel="Servings"
           inputMode="decimal"
-          onChangeText={setServings}
+          onChangeText={(value) => {
+            markDraftChanged();
+            setServings(value);
+          }}
           style={styles.input}
           value={servings}
         />
@@ -239,7 +337,10 @@ export function RecipeEditor({
         <TextInput
           accessibilityLabel="Recipe notes"
           multiline
-          onChangeText={setNotes}
+          onChangeText={(value) => {
+            markDraftChanged();
+            setNotes(value);
+          }}
           placeholder="What would you change next time?"
           style={[styles.input, styles.multiline]}
           value={notes}
@@ -277,7 +378,10 @@ export function RecipeEditor({
             {ingredients.length > 1 ? (
               <AppButton
                 accessibilityLabel={`Remove ingredient ${index + 1}`}
-                onPress={() => setIngredients((current) => current.filter((_, itemIndex) => itemIndex !== index))}
+                onPress={() => {
+                  markDraftChanged();
+                  setIngredients((current) => current.filter((_, itemIndex) => itemIndex !== index));
+                }}
                 style={styles.secondaryButton}
               >
                 Remove ingredient
@@ -287,7 +391,10 @@ export function RecipeEditor({
         ))}
         <AppButton
           accessibilityLabel="Add ingredient"
-          onPress={() => setIngredients((current) => [...current, { amount: '', name: '', unit: '' }])}
+          onPress={() => {
+            markDraftChanged();
+            setIngredients((current) => [...current, { amount: '', name: '', unit: '' }]);
+          }}
           style={styles.secondaryButton}
         >
           Add ingredient
@@ -308,7 +415,10 @@ export function RecipeEditor({
             {steps.length > 1 ? (
               <AppButton
                 accessibilityLabel={`Remove step ${index + 1}`}
-                onPress={() => setSteps((current) => current.filter((_, stepIndex) => stepIndex !== index))}
+                onPress={() => {
+                  markDraftChanged();
+                  setSteps((current) => current.filter((_, stepIndex) => stepIndex !== index));
+                }}
                 style={styles.secondaryButton}
               >
                 Remove step
@@ -318,7 +428,10 @@ export function RecipeEditor({
         ))}
         <AppButton
           accessibilityLabel="Add step"
-          onPress={() => setSteps((current) => [...current, ''])}
+          onPress={() => {
+            markDraftChanged();
+            setSteps((current) => [...current, '']);
+          }}
           style={styles.secondaryButton}
         >
           Add step

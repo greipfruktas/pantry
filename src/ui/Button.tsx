@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { forwardRef, useState, type ReactNode } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -6,6 +6,7 @@ import {
   StyleSheet,
   type StyleProp,
   type ViewStyle,
+  type View,
 } from 'react-native';
 
 import { tokens } from '../theme/tokens';
@@ -17,7 +18,7 @@ export interface AppButtonProps extends Omit<PressableProps, 'children' | 'style
   style?: StyleProp<ViewStyle>;
 }
 
-export function AppButton({
+export const AppButton = forwardRef<View, AppButtonProps>(function AppButton({
   accessibilityState,
   children,
   disabled = false,
@@ -26,12 +27,13 @@ export function AppButton({
   onFocus,
   style,
   ...pressableProps
-}: AppButtonProps) {
+}: AppButtonProps, ref) {
   const [focused, setFocused] = useState(false);
   const isDisabled = disabled || loading;
 
   return (
     <Pressable
+      ref={ref}
       {...pressableProps}
       accessibilityRole="button"
       accessibilityState={{ ...accessibilityState, busy: loading, disabled: isDisabled }}
@@ -58,7 +60,7 @@ export function AppButton({
       </AppText>
     </Pressable>
   );
-}
+});
 
 const styles = StyleSheet.create({
   base: {

@@ -67,7 +67,7 @@ grant execute on function tests.get_recipe_test_uid(text) to authenticated;
 
 begin;
 
-select plan(20);
+select plan(31);
 
 select tests.create_recipe_test_user('recipe-owner');
 select tests.create_recipe_test_user('recipe-other');
@@ -126,6 +126,18 @@ select is(
   'saving snapshots ordered steps atomically'
 );
 
+select is(
+  (
+    select source_metadata ->> 'source'
+    from public.nutrition_calculations
+    where user_recipe_id = (select (recipe ->> 'id')::uuid from saved_recipe)
+    order by created_at
+    limit 1
+  ),
+  'generated_recipe',
+  'saving records the generated nutrition provenance'
+);
+
 create temporary table updated_recipe as
 select public.update_user_recipe(
   0,
@@ -147,6 +159,12 @@ select is(
   (select (recipe ->> 'version')::integer from updated_recipe),
   1,
   'editing increments the optimistic version'
+);
+
+select is(
+  (select recipe -> 'nutrition' ->> 'status' from updated_recipe),
+  'estimated',
+  'non-material edits preserve trusted nutrition'
 );
 
 select is(
@@ -215,6 +233,125 @@ select is(
   1,
   'invalid input leaves the ingredient snapshot unchanged'
 );
+
+create temporary table material_recipe as
+select public.update_user_recipe(
+  1,
+  (
+    select
+      (recipe - array['sourceGeneratedRecipeId', 'version', 'cookedAt', 'isFavorite', 'nutrition'])
+      || jsonb_build_object(
+        'ingredients', jsonb_build_array(jsonb_build_object(
+          'name', 'tomato', 'amount', 3, 'unit', 'each'
+        )),
+        'nutrition', jsonb_build_object(
+          'status', 'confirmed',
+          'totals', jsonb_build_object('calories', 999, 'protein', 999, 'carbohydrates', 999, 'fat', 999),
+          'perServing', jsonb_build_object('calories', 999, 'protein', 999, 'carbohydrates', 999, 'fat', 999),
+          'unmatched', jsonb_build_array()
+        )
+      )
+    from updated_recipe
+  )
+) as recipe;
+
+select is(
+  (select recipe -> 'nutrition' ->> 'status' from material_recipe),
+  'incomplete',
+  'material edits invalidate client-forged confirmed nutrition'
+);
+
+select is(
+  (select recipe -> 'nutrition' -> 'totals' from material_recipe),
+  'null'::jsonb,
+  'material edit invalidation never invents nutrient totals'
+);
+
+select is(
+  (
+    select source_metadata ->> 'source'
+    from public.nutrition_calculations
+    where user_recipe_id = (select (recipe ->> 'id')::uuid from saved_recipe)
+    order by created_at desc
+    limit 1
+  ),
+  'recipe_edit',
+  'material invalidation records edit provenance'
+);
+
+select throws_ok(
+  $$
+    select public.persist_recipe_nutrition(
+      tests.get_recipe_test_uid('recipe-owner'),
+      (select (recipe ->> 'id')::uuid from saved_recipe),
+      2,
+      '{"status":"incomplete","totals":null,"perServing":null,"unmatched":[0]}'::jsonb,
+      '[null]'::jsonb
+    )
+  $$,
+  '42501',
+  null,
+  'authenticated callers cannot persist nutrition directly'
+);
+
+set local role service_role;
+select lives_ok(
+  $$
+    select public.persist_recipe_nutrition(
+      tests.get_recipe_test_uid('recipe-owner'),
+      (select (recipe ->> 'id')::uuid from saved_recipe),
+      2,
+      '{"status":"confirmed","totals":{"calories":60,"protein":3,"carbohydrates":12,"fat":0},"perServing":{"calories":30,"protein":1.5,"carbohydrates":6,"fat":0},"unmatched":[]}'::jsonb,
+      '[{"grams":300,"nutrients":{"calories":20,"protein":1,"carbohydrates":4,"fat":0},"sourceId":"food-tomato","sourceName":"Tomato"}]'::jsonb
+    )
+  $$,
+  'the trusted server role can persist validated nutrition for an exact owner and version'
+);
+set local role authenticated;
+select tests.authenticate_recipe_test_user('recipe-owner');
+
+select is(
+  public.get_user_recipe((select (recipe ->> 'id')::uuid from saved_recipe)) -> 'nutrition' ->> 'status',
+  'confirmed',
+  'trusted persisted nutrition is visible in the saved snapshot'
+);
+
+select is(
+  (
+    select nutrition_match ->> 'sourceId'
+    from public.user_recipe_ingredients
+    where user_recipe_id = (select (recipe ->> 'id')::uuid from saved_recipe)
+  ),
+  'food-tomato',
+  'trusted persistence stores ingredient match provenance'
+);
+
+select is(
+  (
+    select source_metadata ->> 'source'
+    from public.nutrition_calculations
+    where user_recipe_id = (select (recipe ->> 'id')::uuid from saved_recipe)
+    order by created_at desc
+    limit 1
+  ),
+  'nutrition_provider',
+  'trusted persistence records provider calculation provenance'
+);
+
+set local role service_role;
+select is(
+  public.persist_recipe_nutrition(
+    tests.get_recipe_test_uid('recipe-owner'),
+    (select (recipe ->> 'id')::uuid from saved_recipe),
+    1,
+    '{"status":"incomplete","totals":null,"perServing":null,"unmatched":[0]}'::jsonb,
+    '[null]'::jsonb
+  ),
+  false,
+  'trusted persistence rejects a stale recipe version'
+);
+set local role authenticated;
+select tests.authenticate_recipe_test_user('recipe-owner');
 
 select lives_ok(
   $$ select public.set_recipe_favorite((select (recipe ->> 'id')::uuid from saved_recipe), true) $$,
