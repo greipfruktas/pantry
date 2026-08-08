@@ -105,6 +105,11 @@ interface NutritionCalculationRow extends OwnedRow {
   unmatched_items: Json;
 }
 
+interface ProfileRestrictionsResult {
+  allergens: string[];
+  dietary_preferences: string[];
+}
+
 export interface Database {
   public: {
     Tables: {
@@ -122,7 +127,12 @@ export interface Database {
       nutrition_calculations: TableDefinition<NutritionCalculationRow, 'user_recipe_id' | 'status'>;
     };
     Views: Record<never, never>;
-    Functions: Record<never, never>;
+    Functions: {
+      save_profile_restrictions: {
+        Args: { allergens: string[]; dietary_preferences: string[] };
+        Returns: ProfileRestrictionsResult;
+      };
+    };
     Enums: Record<never, never>;
     CompositeTypes: Record<never, never>;
   };

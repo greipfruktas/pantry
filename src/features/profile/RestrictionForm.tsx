@@ -8,7 +8,13 @@ import { AppText } from '@/src/ui/Text';
 import type { ProfileRestrictions } from './profile-repository';
 
 const COMMON_ALLERGENS = ['Peanut', 'Tree nut', 'Milk', 'Egg', 'Soy', 'Wheat', 'Fish', 'Shellfish'];
-const DIETARY_PREFERENCES = ['Vegetarian', 'Vegan', 'Pescatarian', 'Gluten-free', 'Dairy-free'];
+const DIETARY_PREFERENCES = [
+  { id: 'vegetarian', label: 'Vegetarian' },
+  { id: 'vegan', label: 'Vegan' },
+  { id: 'pescatarian', label: 'Pescatarian' },
+  { id: 'gluten-free', label: 'Gluten-free' },
+  { id: 'dairy-free', label: 'Dairy-free' },
+];
 
 export interface RestrictionFormProps {
   initialValue: ProfileRestrictions;
@@ -24,6 +30,7 @@ export function RestrictionForm({ initialValue, onSave, saving }: RestrictionFor
   const [allergens, setAllergens] = useState(() => new Set(initialValue.allergens));
   const [dietaryPreferences, setDietaryPreferences] = useState(() => new Set(initialValue.dietaryPreferences));
   const [customAllergy, setCustomAllergy] = useState('');
+  const [addFocused, setAddFocused] = useState(false);
 
   function toggleAllergy(allergen: string) {
     const normalized = normalizeIngredientName(allergen);
@@ -57,7 +64,7 @@ export function RestrictionForm({ initialValue, onSave, saving }: RestrictionFor
         <AppText variant="label">Allergies</AppText>
         <AppText color="muted">Allergies are strict exclusions and cannot be overridden per recipe.</AppText>
         <AppText accessibilityRole="alert" color="muted">
-          Generated recipes are not medical advice. Always check ingredients and product labels.
+          Filtering is an aid, not a guarantee: it can miss allergens. Verify package labels and cross-contamination risks.
         </AppText>
         {COMMON_ALLERGENS.map((allergen) => {
           const normalized = normalizeIngredientName(allergen);
@@ -85,26 +92,17 @@ export function RestrictionForm({ initialValue, onSave, saving }: RestrictionFor
             accessibilityLabel="Add custom allergy"
             accessibilityRole="button"
             disabled={!customAllergy.trim()}
+            onBlur={() => setAddFocused(false)}
+            onFocus={() => setAddFocused(true)}
             onPress={addCustomAllergy}
-            style={styles.addButton}
+            style={[styles.addButton, addFocused && styles.focused]}
           >
             <AppText variant="label">Add</AppText>
           </Pressable>
         </View>
         {[...allergens]
           .filter((allergen) => !COMMON_ALLERGENS.some((common) => normalizeIngredientName(common) === allergen))
-          .map((allergen) => (
-            <Pressable
-              accessibilityLabel={`Remove ${allergen} allergy`}
-              accessibilityRole="button"
-              key={allergen}
-              onPress={() => toggleAllergy(allergen)}
-              style={styles.customAllergy}
-            >
-              <AppText>{allergen}</AppText>
-              <AppText color="muted">Remove</AppText>
-            </Pressable>
-          ))}
+          .map((allergen) => <CustomAllergyRow allergen={allergen} key={allergen} onRemove={toggleAllergy} />)}
       </View>
 
       <View style={styles.section}>
@@ -112,10 +110,10 @@ export function RestrictionForm({ initialValue, onSave, saving }: RestrictionFor
         <AppText color="muted">These defaults can be adjusted when you request a recipe.</AppText>
         {DIETARY_PREFERENCES.map((preference) => (
           <ToggleRow
-            checked={dietaryPreferences.has(preference)}
-            key={preference}
-            label={`${preference} dietary preference`}
-            onPress={() => toggleDietaryPreference(preference)}
+            checked={dietaryPreferences.has(preference.id)}
+            key={preference.id}
+            label={`${preference.label} dietary preference`}
+            onPress={() => toggleDietaryPreference(preference.id)}
           />
         ))}
       </View>
@@ -135,6 +133,8 @@ export function RestrictionForm({ initialValue, onSave, saving }: RestrictionFor
 }
 
 function ToggleRow({ checked, label, onPress }: { checked: boolean; label: string; onPress: () => void }) {
+  const [focused, setFocused] = useState(false);
+
   return (
     <View style={styles.row}>
       <AppText>{label}</AppText>
@@ -143,8 +143,10 @@ function ToggleRow({ checked, label, onPress }: { checked: boolean; label: strin
         accessibilityLabel={label}
         accessibilityRole="switch"
         accessibilityState={{ checked }}
+        onBlur={() => setFocused(false)}
+        onFocus={() => setFocused(true)}
         onPress={onPress}
-        style={styles.switchTarget}
+        style={[styles.switchTarget, focused && styles.focused]}
       >
         <View
           accessibilityElementsHidden
@@ -156,6 +158,24 @@ function ToggleRow({ checked, label, onPress }: { checked: boolean; label: strin
         </View>
       </Pressable>
     </View>
+  );
+}
+
+function CustomAllergyRow({ allergen, onRemove }: { allergen: string; onRemove: (allergen: string) => void }) {
+  const [focused, setFocused] = useState(false);
+
+  return (
+    <Pressable
+      accessibilityLabel={`Remove ${allergen} allergy`}
+      accessibilityRole="button"
+      onBlur={() => setFocused(false)}
+      onFocus={() => setFocused(true)}
+      onPress={() => onRemove(allergen)}
+      style={[styles.customAllergy, focused && styles.focused]}
+    >
+      <AppText>{allergen}</AppText>
+      <AppText color="muted">Remove</AppText>
+    </Pressable>
   );
 }
 
@@ -178,9 +198,14 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     minHeight: 44,
+    minWidth: 44,
     paddingHorizontal: tokens.spacing.medium,
   },
   customRow: { flexDirection: 'row', gap: tokens.spacing.small },
+  focused: {
+    borderColor: tokens.colors.focus,
+    borderWidth: 3,
+  },
   form: { gap: tokens.spacing.medium },
   row: { alignItems: 'center', flexDirection: 'row', justifyContent: 'space-between' },
   section: {

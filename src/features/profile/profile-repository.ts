@@ -17,20 +17,8 @@ function requireUser(userId: string) {
   }
 }
 
-function uniqueTerms(terms: readonly string[], normalize: (term: string) => string) {
-  return [...new Set(terms.map(normalize).filter(Boolean))];
-}
-
-function cleanAllergens(allergens: readonly string[]) {
-  const byNormalizedName = new Map<string, string>();
-  for (const allergen of allergens) {
-    const label = allergen.trim();
-    const normalizedName = normalizeIngredientName(label);
-    if (normalizedName) {
-      byNormalizedName.set(normalizedName, label);
-    }
-  }
-  return [...byNormalizedName].map(([normalized_name, allergen]) => ({ allergen, normalized_name }));
+function canonicalTerms(terms: readonly string[]) {
+  return [...new Set(terms.map(normalizeIngredientName).filter(Boolean))].sort();
 }
 
 export const profileRepository = {
@@ -61,30 +49,15 @@ export const profileRepository = {
 
   async saveRestrictions(userId: string, input: ProfileRestrictionsInput): Promise<ProfileRestrictions> {
     requireUser(userId);
-    const allergens = cleanAllergens(input.allergens);
-    const dietaryPreferences = uniqueTerms(input.dietaryPreferences, (preference) => preference.trim());
-
-    const [allergyDelete, dietaryDelete] = await Promise.all([
-      supabase.from('allergy_exclusions').delete().eq('user_id', userId),
-      supabase.from('dietary_preferences').delete().eq('user_id', userId),
-    ]);
-    if (allergyDelete.error) throw allergyDelete.error;
-    if (dietaryDelete.error) throw dietaryDelete.error;
-
-    if (allergens.length > 0) {
-      const { error } = await supabase.from('allergy_exclusions').insert(allergens);
-      if (error) throw error;
+    const { data, error } = await supabase.rpc('save_profile_restrictions', {
+      allergens: canonicalTerms(input.allergens),
+      dietary_preferences: canonicalTerms(input.dietaryPreferences),
+    });
+    if (error) throw error;
+    const restrictions = data;
+    if (!restrictions) {
+      throw new Error('Could not save restrictions.');
     }
-    if (dietaryPreferences.length > 0) {
-      const { error } = await supabase.from('dietary_preferences').insert(
-        dietaryPreferences.map((preference) => ({ preference, enabled: true })),
-      );
-      if (error) throw error;
-    }
-
-    return {
-      allergens: allergens.map(({ normalized_name }) => normalized_name).sort(),
-      dietaryPreferences: dietaryPreferences.sort(),
-    };
+    return { allergens: restrictions.allergens, dietaryPreferences: restrictions.dietary_preferences };
   },
 };

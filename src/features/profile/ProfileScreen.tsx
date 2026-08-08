@@ -1,12 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { useAuth } from '@/src/features/auth/AuthProvider';
+import { AppButton } from '@/src/ui/Button';
 import { Screen } from '@/src/ui/Screen';
 import { AppText } from '@/src/ui/Text';
 import { RestrictionForm } from './RestrictionForm';
 import { profileRepository, type ProfileRestrictions } from './profile-repository';
-
-const EMPTY_RESTRICTIONS: ProfileRestrictions = { allergens: [], dietaryPreferences: [] };
 
 export function ProfileScreen() {
   const { user } = useAuth();
@@ -32,17 +31,40 @@ export function ProfileScreen() {
     );
   }
 
+  if (restrictionsQuery.isLoading) {
+    return (
+      <Screen>
+        <AppText variant="title">Profile</AppText>
+        <AppText color="muted">Loading restrictions…</AppText>
+      </Screen>
+    );
+  }
+
+  if (restrictionsQuery.isError || !restrictionsQuery.data) {
+    return (
+      <Screen>
+        <AppText variant="title">Profile</AppText>
+        <AppText accessibilityRole="alert">Could not load your restrictions.</AppText>
+        <AppButton
+          accessibilityLabel="Retry loading restrictions"
+          onPress={() => void restrictionsQuery.refetch()}
+        >
+          Retry
+        </AppButton>
+      </Screen>
+    );
+  }
+
   return (
     <Screen>
       <AppText variant="title">Profile</AppText>
       <AppText color="muted">Manage dietary needs and account settings.</AppText>
-      {restrictionsQuery.isLoading ? <AppText color="muted">Loading restrictions…</AppText> : null}
-      {restrictionsQuery.isError ? <AppText accessibilityRole="alert">Could not load your restrictions.</AppText> : null}
       <RestrictionForm
-        initialValue={restrictionsQuery.data ?? EMPTY_RESTRICTIONS}
-        key={JSON.stringify(restrictionsQuery.data ?? EMPTY_RESTRICTIONS)}
-        onSave={async (restrictions) => {
-          await saveRestrictions.mutateAsync(restrictions);
+        initialValue={restrictionsQuery.data}
+        key={JSON.stringify(restrictionsQuery.data)}
+        onSave={(restrictions) => {
+          saveRestrictions.mutate(restrictions);
+          return Promise.resolve();
         }}
         saving={saveRestrictions.isPending}
       />

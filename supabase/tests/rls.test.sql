@@ -76,12 +76,16 @@ grant execute on function tests.get_supabase_uid(text) to authenticated;
 
 begin;
 
-select plan(6);
+select plan(11);
 
 select tests.create_supabase_user('owner');
 select tests.create_supabase_user('other');
 insert into public.pantry_items(user_id, name)
 values (tests.get_supabase_uid('owner'), 'milk');
+insert into public.allergy_exclusions(user_id, allergen, normalized_name)
+values (tests.get_supabase_uid('owner'), 'sesame', 'sesame');
+insert into public.dietary_preferences(user_id, preference, enabled)
+values (tests.get_supabase_uid('owner'), 'vegetarian', true);
 select tests.authenticate_as('other');
 
 select is_empty(
@@ -119,6 +123,35 @@ select throws_ok(
   '23514',
   null,
   'photo scan paths must begin with the authenticated owner id'
+);
+
+select lives_ok(
+  $$ select public.save_profile_restrictions(array[' Peanut ', 'peanut'], array[' Vegan ', 'vegan']) $$,
+  'the restriction RPC atomically accepts canonical profile sets for auth.uid()'
+);
+
+select results_eq(
+  $$ select normalized_name from public.allergy_exclusions where user_id = tests.get_supabase_uid('other') $$,
+  $$ values ('peanut') $$,
+  'the restriction RPC normalizes, deduplicates, and writes only the caller allergy set'
+);
+
+select results_eq(
+  $$ select preference from public.dietary_preferences where user_id = tests.get_supabase_uid('other') $$,
+  $$ values ('vegan') $$,
+  'the restriction RPC normalizes, deduplicates, and writes only the caller dietary set'
+);
+
+select results_eq(
+  $$ select normalized_name from public.allergy_exclusions where user_id = tests.get_supabase_uid('owner') $$,
+  $$ values ('sesame') $$,
+  'the restriction RPC leaves another user allergy set untouched'
+);
+
+select results_eq(
+  $$ select preference from public.dietary_preferences where user_id = tests.get_supabase_uid('owner') $$,
+  $$ values ('vegetarian') $$,
+  'the restriction RPC leaves another user dietary set untouched'
 );
 
 select * from finish();
