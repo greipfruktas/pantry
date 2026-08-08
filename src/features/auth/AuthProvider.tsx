@@ -34,7 +34,13 @@ export function AuthProvider({ children }: PropsWithChildren) {
   const [recoveryEstablishing, setRecoveryEstablishing] = useState(false);
   const [recoveryError, setRecoveryError] = useState<string | null>(null);
   const passwordRecoveryRef = useRef(false);
+  const recoveryEstablishingRef = useRef(false);
   const recoveryWasWebRef = useRef(false);
+
+  function markRecoveryEstablishing(value: boolean) {
+    recoveryEstablishingRef.current = value;
+    setRecoveryEstablishing(value);
+  }
 
   function scrubRecoveryLocation() {
     if (recoveryWasWebRef.current && typeof globalThis.history !== 'undefined') {
@@ -84,7 +90,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
         return;
       }
 
-      setRecoveryEstablishing(true);
+      markRecoveryEstablishing(true);
       try {
         const { data, error } = await supabase.auth.setSession({
           access_token: accessToken,
@@ -99,12 +105,12 @@ export function AuthProvider({ children }: PropsWithChildren) {
         } else {
           setSession(data.session);
         }
-        setRecoveryEstablishing(false);
+        markRecoveryEstablishing(false);
       } catch {
         if (mounted) {
           setSession(null);
           setRecoveryError('This password reset link is invalid or has expired.');
-          setRecoveryEstablishing(false);
+          markRecoveryEstablishing(false);
         }
       }
     }
@@ -145,11 +151,15 @@ export function AuthProvider({ children }: PropsWithChildren) {
       if (mounted) {
         if (event === 'PASSWORD_RECOVERY') {
           markPasswordRecovery(true);
-          setRecoveryEstablishing(false);
+          markRecoveryEstablishing(false);
           setRecoveryError(null);
-        } else if (event === 'SIGNED_OUT') {
-          markPasswordRecovery(false);
-          setRecoveryEstablishing(false);
+        } else if (event === 'SIGNED_OUT' && !recoveryEstablishingRef.current) {
+          if (passwordRecoveryRef.current) {
+            setRecoveryError('This password reset link is invalid or has expired.');
+          } else {
+            markPasswordRecovery(false);
+            markRecoveryEstablishing(false);
+          }
         }
         setSession(nextSession);
       }
@@ -172,7 +182,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
     completePasswordRecovery: () => {
       passwordRecoveryRef.current = false;
       setPasswordRecovery(false);
-      setRecoveryEstablishing(false);
+      markRecoveryEstablishing(false);
       setRecoveryError(null);
       scrubRecoveryLocation();
     },
@@ -185,7 +195,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
         passwordRecoveryRef.current = false;
         setSession(null);
         setPasswordRecovery(false);
-        setRecoveryEstablishing(false);
+        markRecoveryEstablishing(false);
         setRecoveryError(null);
         scrubRecoveryLocation();
       }

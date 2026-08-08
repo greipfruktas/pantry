@@ -83,6 +83,8 @@ function AuthProbe() {
       </Text>
     </Pressable>
     <Pressable accessibilityLabel="Cancel recovery" onPress={() => void auth.cancelPasswordRecovery()} />
+    <Text>{auth.session ? 'Session present' : 'Session absent'}</Text>
+    <Text>{auth.passwordRecovery ? 'Recovery gate active' : 'Recovery gate inactive'}</Text>
   </>);
 }
 
@@ -128,6 +130,7 @@ describe('AuthProvider password recovery state', () => {
     render(<AuthProvider><AuthProbe /></AuthProvider>);
 
     expect(await screen.findByText('This password reset link is invalid or has expired.')).toBeTruthy();
+    expect(screen.getByText('Recovery gate active')).toBeTruthy();
     expect(supabase.auth.setSession).not.toHaveBeenCalled();
   });
 
@@ -203,10 +206,70 @@ describe('AuthProvider password recovery state', () => {
     });
     expect(screen.getByText('This password reset link is invalid or has expired.')).toBeTruthy();
     expect(screen.queryByText('Ordinary session')).toBeNull();
+    expect(screen.getByText('Recovery gate active')).toBeTruthy();
+    expect(screen.getByText('Session absent')).toBeTruthy();
 
     await act(async () => {
       fireEvent.press(screen.getByLabelText('Cancel recovery'));
     });
     expect(supabase.auth.signOut).toHaveBeenCalledWith({ scope: 'local' });
+  });
+
+  it('keeps recovery gated when setSession emits SIGNED_OUT before failing and stale session resolves later', async () => {
+    let resolveRecovery!: (value: Awaited<ReturnType<typeof supabase.auth.setSession>>) => void;
+    let resolvePersisted!: (value: Awaited<ReturnType<typeof supabase.auth.getSession>>) => void;
+    vi.mocked(supabase.auth.getSession).mockReturnValue(new Promise((resolve) => {
+      resolvePersisted = resolve;
+    }));
+    vi.mocked(supabase.auth.setSession).mockReturnValue(new Promise((resolve) => {
+      resolveRecovery = resolve;
+    }));
+
+    render(<AuthProvider><AuthProbe /></AuthProvider>);
+    expect(await screen.findByText('Establishing recovery')).toBeTruthy();
+
+    await act(async () => {
+      authState.callback?.('SIGNED_OUT', null);
+      resolveRecovery({
+        data: { session: null, user: null },
+        error: new Error('Recovery link expired') as never,
+      });
+    });
+    expect(await screen.findByText('This password reset link is invalid or has expired.')).toBeTruthy();
+    expect(screen.queryByText('Ordinary session')).toBeNull();
+    expect(screen.getByText('Recovery gate active')).toBeTruthy();
+
+    await act(async () => {
+      resolvePersisted({ data: { session }, error: null });
+    });
+    expect(screen.getByText('This password reset link is invalid or has expired.')).toBeTruthy();
+    expect(screen.queryByText('Ordinary session')).toBeNull();
+    expect(screen.getByText('Recovery gate active')).toBeTruthy();
+    expect(screen.getByText('Session absent')).toBeTruthy();
+  });
+
+  it('clears an ordinary session on SIGNED_OUT outside recovery', async () => {
+    vi.mocked(Linking.getInitialURL).mockResolvedValue(null);
+    vi.mocked(supabase.auth.getSession).mockResolvedValue({ data: { session }, error: null });
+    render(<AuthProvider><AuthProbe /></AuthProvider>);
+    await screen.findByText('Session present');
+
+    act(() => {
+      authState.callback?.('SIGNED_OUT', null);
+    });
+    expect(await screen.findByText('Session absent')).toBeTruthy();
+  });
+
+  it('turns SIGNED_OUT after recovery establishment into an actionable invalid state', async () => {
+    render(<AuthProvider><AuthProbe /></AuthProvider>);
+    await screen.findByText('Recovery required');
+
+    act(() => {
+      authState.callback?.('SIGNED_OUT', null);
+    });
+
+    expect(await screen.findByText('This password reset link is invalid or has expired.')).toBeTruthy();
+    expect(screen.getByText('Recovery gate active')).toBeTruthy();
+    expect(screen.getByText('Session absent')).toBeTruthy();
   });
 });
