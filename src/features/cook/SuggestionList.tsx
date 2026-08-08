@@ -1,4 +1,4 @@
-import { StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
 
 import { isImplicitWater, normalizeIngredientName } from '@/src/domain/ingredients';
 import type { GeneratedRecipe } from '@/src/domain/recipes';
@@ -7,6 +7,7 @@ import { AppText } from '@/src/ui/Text';
 
 export interface SuggestionListProps {
   availableIngredients: string[];
+  onSelectRecipe?: (recipeId: string) => void;
   recipes: GeneratedRecipe[];
 }
 
@@ -20,7 +21,15 @@ function displayNumber(value: number): string {
   return Number.isInteger(value) ? String(value) : value.toFixed(1);
 }
 
-export function SuggestionList({ availableIngredients, recipes }: SuggestionListProps) {
+function openRecipe(recipeId: string) {
+  void import('expo-router').then(({ router }) => router.push(`/recipe/${recipeId}`));
+}
+
+export function SuggestionList({
+  availableIngredients,
+  onSelectRecipe = openRecipe,
+  recipes,
+}: SuggestionListProps) {
   const available = new Set(availableIngredients.map(normalizeIngredientName));
 
   return (
@@ -38,7 +47,13 @@ export function SuggestionList({ availableIngredients, recipes }: SuggestionList
         const calories = recipe.nutrition.perServing?.calories;
 
         return (
-          <View accessibilityLabel={recipe.title} key={recipe.id} style={styles.card}>
+          <Pressable
+            accessibilityLabel={`Open ${recipe.title}`}
+            accessibilityRole="button"
+            key={recipe.id}
+            onPress={() => onSelectRecipe(recipe.id)}
+            style={({ pressed }) => [styles.card, pressed && styles.cardPressed]}
+          >
             <AppText variant="label">{recipe.title}</AppText>
             <AppText color="muted">Estimated time: about {recipe.steps.length * 10} min</AppText>
             <AppText color="muted">Difficulty: {difficulty(recipe)}</AppText>
@@ -55,7 +70,7 @@ export function SuggestionList({ availableIngredients, recipes }: SuggestionList
             {calories == null
               ? <AppText color="muted">Estimated calories: Unavailable</AppText>
               : <AppText color="muted">Estimated calories: {displayNumber(calories)} per serving</AppText>}
-          </View>
+          </Pressable>
         );
       })}
     </View>
@@ -72,4 +87,5 @@ const styles = StyleSheet.create({
     gap: tokens.spacing.xsmall,
     padding: tokens.spacing.medium,
   },
+  cardPressed: { backgroundColor: tokens.colors.background },
 });

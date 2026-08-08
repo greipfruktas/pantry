@@ -48,6 +48,22 @@ describe('SuggestionList', () => {
     expect(screen.getByText('Missing: olive oil')).toBeTruthy();
     expect(screen.getByText('Estimated calories: 240 per serving')).toBeTruthy();
   });
+
+  it('opens detail using the persisted generated recipe ID', () => {
+    const onSelectRecipe = vi.fn();
+    const recipe = recipeFixture({ id: '11111111-1111-4111-8111-111111111111' });
+    render(
+      <SuggestionList
+        availableIngredients={['egg']}
+        onSelectRecipe={onSelectRecipe}
+        recipes={[recipe]}
+      />,
+    );
+
+    fireEvent.press(screen.getByLabelText('Open Egg dish'));
+
+    expect(onSelectRecipe).toHaveBeenCalledWith('11111111-1111-4111-8111-111111111111');
+  });
 });
 
 describe('CookScreen generation errors', () => {
