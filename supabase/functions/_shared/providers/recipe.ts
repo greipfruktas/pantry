@@ -9,7 +9,7 @@ export interface RecipeProvider {
   generate(request: RecipeProviderRequest): Promise<unknown>;
 }
 
-export type RecipeProviderErrorCode = 'RATE_LIMITED' | 'UNAVAILABLE';
+export type RecipeProviderErrorCode = 'INVALID_OUTPUT' | 'RATE_LIMITED' | 'UNAVAILABLE';
 
 export class RecipeProviderError extends Error {
   constructor(readonly code: RecipeProviderErrorCode) {

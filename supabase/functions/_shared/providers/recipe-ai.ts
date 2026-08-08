@@ -3,12 +3,23 @@ import {
   type RecipeProvider,
   type RecipeProviderRequest,
 } from './recipe.ts';
+import {
+  BodyReadAbortedError,
+  BodyTooLargeError,
+  readBoundedBody,
+  withAbort,
+} from '../read-body.ts';
+
+const DEFAULT_TIMEOUT_MS = 15_000;
+const DEFAULT_MAX_RESPONSE_BYTES = 262_144;
 
 export interface RecipeAiProviderOptions {
   apiKey: string;
   endpoint: string;
   fetcher?: typeof fetch;
+  maxResponseBytes?: number;
   model?: string;
+  timeoutMs?: number;
 }
 
 export class RecipeAiProvider implements RecipeProvider {
@@ -19,9 +30,10 @@ export class RecipeAiProvider implements RecipeProvider {
   }
 
   async generate(request: RecipeProviderRequest): Promise<unknown> {
-    let response: Response;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), this.options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
     try {
-      response = await this.fetcher(this.options.endpoint, {
+      const response = await withAbort(this.fetcher(this.options.endpoint, {
         body: JSON.stringify({
           allowOptional: request.allowOptional,
           allergens: request.allergens,
@@ -39,18 +51,45 @@ export class RecipeAiProvider implements RecipeProvider {
           'content-type': 'application/json',
         },
         method: 'POST',
-      });
-    } catch {
-      throw new RecipeProviderError('UNAVAILABLE');
-    }
+        signal: controller.signal,
+      }), controller.signal);
 
-    if (response.status === 429) throw new RecipeProviderError('RATE_LIMITED');
-    if (!response.ok) throw new RecipeProviderError('UNAVAILABLE');
+      if (!response.ok) {
+        controller.abort();
+        void response.body?.cancel().catch(() => undefined);
+        if (response.status === 429) throw new RecipeProviderError('RATE_LIMITED');
+        throw new RecipeProviderError('UNAVAILABLE');
+      }
 
-    try {
-      return await response.json();
-    } catch {
+      let text: string;
+      try {
+        text = await readBoundedBody(
+          response.body,
+          response.headers.get('content-length'),
+          this.options.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES,
+          controller.signal,
+        );
+      } catch (error) {
+        if (error instanceof BodyTooLargeError) {
+          controller.abort();
+          throw new RecipeProviderError('INVALID_OUTPUT');
+        }
+        throw error;
+      }
+
+      try {
+        return JSON.parse(text);
+      } catch {
+        throw new RecipeProviderError('INVALID_OUTPUT');
+      }
+    } catch (error) {
+      if (error instanceof RecipeProviderError) throw error;
+      if (error instanceof BodyReadAbortedError || controller.signal.aborted) {
+        throw new RecipeProviderError('UNAVAILABLE');
+      }
       throw new RecipeProviderError('UNAVAILABLE');
+    } finally {
+      clearTimeout(timeout);
     }
   }
 }

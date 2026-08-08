@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { z } from 'zod';
 
 import {
   GenerationRequestSchema,
@@ -10,6 +11,7 @@ import { authenticateRequest } from '../_shared/auth.ts';
 import { errorResponse, GenerationFunctionError } from '../_shared/errors.ts';
 import { createRecipeAiProviderFromEnvironment } from '../_shared/providers/recipe-ai.ts';
 import { RecipeProviderError, type RecipeProvider } from '../_shared/providers/recipe.ts';
+import { readBoundedBody } from '../_shared/read-body.ts';
 import {
   ProviderOutputValidationError,
   validateProviderRecipeOutput,
@@ -18,6 +20,13 @@ import {
 const MAX_REQUEST_BYTES = 32_768;
 const MAX_AVAILABLE_INGREDIENTS = 100;
 const PROVIDER_ATTEMPTS = 3;
+
+const PersistedRecipeRowsSchema = z.array(z.object({
+  estimate_metadata: z.object({
+    correlation_index: z.number().int().min(0).max(2),
+  }).passthrough(),
+  id: z.string().uuid(),
+}).passthrough()).length(3);
 
 const corsHeaders = {
   'access-control-allow-headers': 'authorization, content-type, x-client-info, apikey',
@@ -41,7 +50,7 @@ export interface GenerationRepository {
     request: GenerationRequest,
     dietaryPreferenceIds: string[],
   ): Promise<{ requestId: string } | null>;
-  persistRecipes(requestId: string, recipes: GeneratedRecipe[]): Promise<void>;
+  persistRecipes(requestId: string, recipes: GeneratedRecipe[]): Promise<GeneratedRecipe[]>;
 }
 
 export interface GenerateRecipesDependencies {
@@ -58,7 +67,7 @@ interface DietaryRow {
   preference: unknown;
 }
 
-class SupabaseGenerationRepository implements GenerationRepository {
+export class SupabaseGenerationRepository implements GenerationRepository {
   constructor(private readonly client: SupabaseClient) {}
 
   async loadRestrictions(): Promise<StoredRestrictions> {
@@ -96,15 +105,32 @@ class SupabaseGenerationRepository implements GenerationRepository {
     return { requestId: result.data };
   }
 
-  async persistRecipes(requestId: string, recipes: GeneratedRecipe[]): Promise<void> {
+  async persistRecipes(requestId: string, recipes: GeneratedRecipe[]): Promise<GeneratedRecipe[]> {
     const recipesResult = await this.client.from('generated_recipes').insert(
-      recipes.map((recipe) => ({
-        estimate_metadata: { nutrition_status: recipe.nutrition.status },
+      recipes.map((recipe, correlationIndex) => ({
+        estimate_metadata: {
+          correlation_index: correlationIndex,
+          nutrition_status: recipe.nutrition.status,
+          provider_recipe_id: recipe.id,
+        },
         generation_request_id: requestId,
         recipe,
       })),
-    );
+    ).select('id, estimate_metadata');
     if (recipesResult.error) throw new Error('RECIPE_PERSIST_FAILED');
+
+    const parsedRows = PersistedRecipeRowsSchema.safeParse(recipesResult.data);
+    if (!parsedRows.success) throw new Error('RECIPE_IDENTITY_FAILED');
+    const idsByIndex = new Map<number, string>();
+    const uniqueIds = new Set<string>();
+    for (const row of parsedRows.data) {
+      const index = row.estimate_metadata.correlation_index;
+      if (idsByIndex.has(index) || uniqueIds.has(row.id)) throw new Error('RECIPE_IDENTITY_FAILED');
+      idsByIndex.set(index, row.id);
+      uniqueIds.add(row.id);
+    }
+    if (idsByIndex.size !== recipes.length) throw new Error('RECIPE_IDENTITY_FAILED');
+    return recipes.map((recipe, index) => ({ ...recipe, id: idsByIndex.get(index)! }));
   }
 }
 
@@ -113,13 +139,14 @@ function jsonHeaders() {
 }
 
 async function parseGenerationRequest(request: Request): Promise<GenerationRequest> {
-  const declaredLength = Number(request.headers.get('content-length') ?? 0);
-  if (Number.isFinite(declaredLength) && declaredLength > MAX_REQUEST_BYTES) {
-    throw new GenerationFunctionError('INVALID_INPUT');
-  }
-
-  const body = await request.text();
-  if (new TextEncoder().encode(body).byteLength > MAX_REQUEST_BYTES) {
+  let body: string;
+  try {
+    body = await readBoundedBody(
+      request.body,
+      request.headers.get('content-length'),
+      MAX_REQUEST_BYTES,
+    );
+  } catch {
     throw new GenerationFunctionError('INVALID_INPUT');
   }
 
@@ -165,15 +192,17 @@ async function validatedCandidates(
   dietaryPreferenceIds: string[],
 ): Promise<GeneratedRecipe[]> {
   for (let attempt = 0; attempt < PROVIDER_ATTEMPTS; attempt += 1) {
-    const output = await provider.generate({
-      ...request,
-      candidateCount: 3,
-      dietaryPreferenceIds,
-    });
     try {
+      const output = await provider.generate({
+        ...request,
+        candidateCount: 3,
+        dietaryPreferenceIds,
+      });
       return validateProviderRecipeOutput(output, request);
     } catch (error) {
-      if (!(error instanceof ProviderOutputValidationError)) throw error;
+      const invalidOutput = error instanceof ProviderOutputValidationError ||
+        (error instanceof RecipeProviderError && error.code === 'INVALID_OUTPUT');
+      if (!invalidOutput) throw error;
       if (attempt === PROVIDER_ATTEMPTS - 1) {
         throw new GenerationFunctionError('UNSAFE_RECIPE');
       }
@@ -210,8 +239,8 @@ export function createGenerateRecipesHandler(dependencies: GenerateRecipesDepend
         effectiveRequest,
         dietaryPreferenceIds,
       );
-      await repository.persistRecipes(reservation.requestId, recipes);
-      return Response.json({ recipes, requestId: reservation.requestId }, { headers: jsonHeaders(), status: 200 });
+      const persistedRecipes = await repository.persistRecipes(reservation.requestId, recipes);
+      return Response.json({ recipes: persistedRecipes, requestId: reservation.requestId }, { headers: jsonHeaders(), status: 200 });
     } catch (error) {
       if (error instanceof GenerationFunctionError) {
         return errorResponse(error.code, jsonHeaders());

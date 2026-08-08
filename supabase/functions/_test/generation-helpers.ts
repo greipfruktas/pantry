@@ -8,7 +8,7 @@ import {
   type GenerationRepository,
 } from '../generate-recipes/index.ts';
 
-interface InvocationOptions {
+export interface InvocationOptions {
   authenticated?: boolean;
   clientAllergens?: string[];
   dietaryPreferences?: string[];
@@ -44,7 +44,12 @@ class MemoryGenerationRepository implements GenerationRepository {
   async persistRecipes(requestId: string, recipes: GeneratedRecipe[]) {
     const generation = persisted.find((candidate) => requestId === 'request-1' && candidate.recipes.length === 0);
     if (!generation) throw new Error('REQUEST_NOT_RESERVED');
-    generation.recipes = recipes;
+    const persistedRecipes = recipes.map((recipe, index) => ({
+      ...recipe,
+      id: `00000000-0000-4000-8000-${String(index + 1).padStart(12, '0')}`,
+    }));
+    generation.recipes = persistedRecipes;
+    return persistedRecipes;
   }
 }
 
@@ -84,22 +89,30 @@ export async function invokeGenerate(
   provider: RecipeProvider = providerReturning('egg bowls'),
   options: InvocationOptions = {},
 ): Promise<Response> {
-  persisted = [];
-  persistedRequestCount = 0;
   const storedAllergens = options.storedAllergens ?? requestOverrides.allergens ?? [];
   const request = requestFixture({ ...requestOverrides, allergens: options.clientAllergens ?? [] });
-  const context: AuthenticatedGenerationContext = { userId: 'user-1', client: {} };
-  const handler = createGenerateRecipesHandler({
-    authenticate: async () => options.authenticated === false ? null : context,
-    createRepository: () => new MemoryGenerationRepository({ ...options, storedAllergens }),
-    provider,
-  });
-
-  return await handler(new Request('http://localhost/generate-recipes', {
+  return await invokeGenerateRequest(new Request('http://localhost/generate-recipes', {
     body: JSON.stringify(request),
     headers: { authorization: 'Bearer test-token', 'content-type': 'application/json' },
     method: 'POST',
-  }));
+  }), provider, { ...options, storedAllergens });
+}
+
+export async function invokeGenerateRequest(
+  request: Request,
+  provider: RecipeProvider = providerReturning('egg bowls'),
+  options: InvocationOptions = {},
+): Promise<Response> {
+  persisted = [];
+  persistedRequestCount = 0;
+  const context: AuthenticatedGenerationContext = { userId: 'user-1', client: {} };
+  const handler = createGenerateRecipesHandler({
+    authenticate: async () => options.authenticated === false ? null : context,
+    createRepository: () => new MemoryGenerationRepository(options),
+    provider,
+  });
+
+  return await handler(request);
 }
 
 export async function generatedRecipeCount(): Promise<number> {
@@ -112,4 +125,8 @@ export async function generationRequestCount(): Promise<number> {
 
 export function persistedGeneration(): PersistedGeneration | undefined {
   return persisted[0];
+}
+
+export function persistedRecipeIds(): string[] {
+  return persisted.flatMap(({ recipes }) => recipes.map(({ id }) => id));
 }
