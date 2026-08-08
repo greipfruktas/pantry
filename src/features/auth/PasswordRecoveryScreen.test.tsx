@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react-nativ
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { supabase } from '@/src/lib/supabase';
-import { PasswordRecoveryScreen } from './PasswordRecoveryScreen';
+import { InvalidPasswordRecoveryScreen, PasswordRecoveryScreen } from './PasswordRecoveryScreen';
 
 vi.mock('@/src/lib/supabase', () => ({
   supabase: { auth: { updateUser: vi.fn() } },
@@ -54,5 +54,14 @@ describe('PasswordRecoveryScreen', () => {
     expect(await screen.findByText('Passwords do not match.')).toBeTruthy();
     expect(updateUser).not.toHaveBeenCalled();
     expect(onComplete).not.toHaveBeenCalled();
+  });
+
+  it('offers an actionable return to sign-in for an invalid recovery link', () => {
+    const onBackToSignIn = vi.fn();
+    render(<InvalidPasswordRecoveryScreen onBackToSignIn={onBackToSignIn} />);
+
+    expect(screen.getByText('This password reset link is invalid or has expired.')).toBeTruthy();
+    fireEvent.press(screen.getByLabelText('Back to sign in'));
+    expect(onBackToSignIn).toHaveBeenCalledTimes(1);
   });
 });

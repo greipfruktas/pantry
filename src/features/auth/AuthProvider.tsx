@@ -1,5 +1,6 @@
 import type { Session, User } from '@supabase/supabase-js';
 import * as Linking from 'expo-linking';
+import { router } from 'expo-router';
 import {
   createContext,
   useContext,
@@ -18,7 +19,9 @@ export interface AuthContextValue {
   loading: boolean;
   passwordRecovery: boolean;
   recoveryEstablishing: boolean;
+  recoveryError: string | null;
   completePasswordRecovery: () => void;
+  cancelPasswordRecovery: () => Promise<void>;
   signOut: () => Promise<void>;
 }
 
@@ -29,7 +32,16 @@ export function AuthProvider({ children }: PropsWithChildren) {
   const [loading, setLoading] = useState(true);
   const [passwordRecovery, setPasswordRecovery] = useState(false);
   const [recoveryEstablishing, setRecoveryEstablishing] = useState(false);
+  const [recoveryError, setRecoveryError] = useState<string | null>(null);
   const passwordRecoveryRef = useRef(false);
+  const recoveryWasWebRef = useRef(false);
+
+  function scrubRecoveryLocation() {
+    if (recoveryWasWebRef.current && typeof globalThis.history !== 'undefined') {
+      globalThis.history.replaceState(null, '', '/cook');
+    }
+    router.replace('/cook');
+  }
 
   useEffect(() => {
     let mounted = true;
@@ -56,17 +68,22 @@ export function AuthProvider({ children }: PropsWithChildren) {
           ? url.slice(url.indexOf('?') + 1)
           : '';
       const parameters = new URLSearchParams(parameterText);
-      if (parameters.get('type') !== 'recovery') {
-        return;
-      }
-
-      const accessToken = parameters.get('access_token');
-      const refreshToken = parameters.get('refresh_token');
-      if (!accessToken || !refreshToken) {
+      const isRecoveryCallback = url.includes('/auth/recovery');
+      if (!isRecoveryCallback && parameters.get('type') !== 'recovery') {
         return;
       }
 
       markPasswordRecovery(true);
+      setRecoveryError(null);
+      recoveryWasWebRef.current = /^https?:\/\//.test(url);
+      scrubRecoveryLocation();
+      const accessToken = parameters.get('access_token');
+      const refreshToken = parameters.get('refresh_token');
+      if (!accessToken || !refreshToken) {
+        setRecoveryError('This password reset link is invalid or has expired.');
+        return;
+      }
+
       setRecoveryEstablishing(true);
       try {
         const { data, error } = await supabase.auth.setSession({
@@ -76,17 +93,17 @@ export function AuthProvider({ children }: PropsWithChildren) {
         if (!mounted) {
           return;
         }
-        if (error) {
-          markPasswordRecovery(false);
+        if (error || !data.session) {
           setSession(null);
+          setRecoveryError('This password reset link is invalid or has expired.');
         } else {
           setSession(data.session);
         }
         setRecoveryEstablishing(false);
       } catch {
         if (mounted) {
-          markPasswordRecovery(false);
           setSession(null);
+          setRecoveryError('This password reset link is invalid or has expired.');
           setRecoveryEstablishing(false);
         }
       }
@@ -129,6 +146,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
         if (event === 'PASSWORD_RECOVERY') {
           markPasswordRecovery(true);
           setRecoveryEstablishing(false);
+          setRecoveryError(null);
         } else if (event === 'SIGNED_OUT') {
           markPasswordRecovery(false);
           setRecoveryEstablishing(false);
@@ -150,10 +168,27 @@ export function AuthProvider({ children }: PropsWithChildren) {
     loading,
     passwordRecovery,
     recoveryEstablishing,
+    recoveryError,
     completePasswordRecovery: () => {
       passwordRecoveryRef.current = false;
       setPasswordRecovery(false);
       setRecoveryEstablishing(false);
+      setRecoveryError(null);
+      scrubRecoveryLocation();
+    },
+    cancelPasswordRecovery: async () => {
+      try {
+        await supabase.auth.signOut({ scope: 'local' });
+      } catch {
+        // Local recovery state must still be discarded if remote sign-out fails.
+      } finally {
+        passwordRecoveryRef.current = false;
+        setSession(null);
+        setPasswordRecovery(false);
+        setRecoveryEstablishing(false);
+        setRecoveryError(null);
+        scrubRecoveryLocation();
+      }
     },
     signOut: async () => {
       const { error } = await supabase.auth.signOut();
@@ -161,7 +196,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
         throw error;
       }
     },
-  }), [loading, passwordRecovery, recoveryEstablishing, session]);
+  }), [loading, passwordRecovery, recoveryError, recoveryEstablishing, session]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

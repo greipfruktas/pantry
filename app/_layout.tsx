@@ -6,7 +6,10 @@ import { ActivityIndicator, StyleSheet, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { AuthProvider, useAuth } from '@/src/features/auth/AuthProvider';
-import { PasswordRecoveryScreen } from '@/src/features/auth/PasswordRecoveryScreen';
+import {
+  InvalidPasswordRecoveryScreen,
+  PasswordRecoveryScreen,
+} from '@/src/features/auth/PasswordRecoveryScreen';
 import { SignInScreen } from '@/src/features/auth/SignInScreen';
 import { SignUpScreen } from '@/src/features/auth/SignUpScreen';
 import { queryClient } from '@/src/lib/query-client';
@@ -15,9 +18,11 @@ import { tokens } from '@/src/theme/tokens';
 function AuthenticatedApp() {
   const {
     completePasswordRecovery,
+    cancelPasswordRecovery,
     loading,
     passwordRecovery,
     recoveryEstablishing,
+    recoveryError,
     session,
   } = useAuth();
   const [accountScreen, setAccountScreen] = useState<'sign-in' | 'sign-up'>('sign-in');
@@ -28,7 +33,7 @@ function AuthenticatedApp() {
     }
   }, [session]);
 
-  if (loading || recoveryEstablishing || (passwordRecovery && !session)) {
+  if (loading || recoveryEstablishing || (passwordRecovery && !session && !recoveryError)) {
     return (
       <View accessibilityLabel="Loading session" style={styles.loading}>
         <ActivityIndicator color={tokens.colors.primary} size="large" />
@@ -37,6 +42,13 @@ function AuthenticatedApp() {
   }
 
   if (passwordRecovery) {
+    if (recoveryError) {
+      return (
+        <InvalidPasswordRecoveryScreen
+          onBackToSignIn={() => void cancelPasswordRecovery()}
+        />
+      );
+    }
     return <PasswordRecoveryScreen onComplete={completePasswordRecovery} />;
   }
 

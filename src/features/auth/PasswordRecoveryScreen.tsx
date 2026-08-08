@@ -11,6 +11,27 @@ export interface PasswordRecoveryScreenProps {
   onComplete: () => void;
 }
 
+export interface InvalidPasswordRecoveryScreenProps {
+  onBackToSignIn: () => void;
+}
+
+export function InvalidPasswordRecoveryScreen({
+  onBackToSignIn,
+}: InvalidPasswordRecoveryScreenProps) {
+  return (
+    <Screen contentContainerStyle={styles.content}>
+      <AppText variant="title">Reset link expired</AppText>
+      <AppText accessibilityRole="alert">
+        This password reset link is invalid or has expired.
+      </AppText>
+      <AppText color="muted">Return to sign in to request a new password reset link.</AppText>
+      <AppButton accessibilityLabel="Back to sign in" onPress={onBackToSignIn}>
+        Back to sign in
+      </AppButton>
+    </Screen>
+  );
+}
+
 export function PasswordRecoveryScreen({ onComplete }: PasswordRecoveryScreenProps) {
   const [password, setPassword] = useState('');
   const [confirmation, setConfirmation] = useState('');

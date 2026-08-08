@@ -9,7 +9,10 @@ import * as Linking from 'expo-linking';
 
 const authState = vi.hoisted(() => ({
   callback: undefined as ((event: string, session: Session | null) => void) | undefined,
+  replace: vi.fn(),
 }));
+
+vi.mock('expo-router', () => ({ router: { replace: authState.replace } }));
 
 vi.mock('@/src/lib/supabase', () => ({
   supabase: {
@@ -65,10 +68,12 @@ type RecoveryAuth = AuthContextValue & {
 
 function AuthProbe() {
   const auth = useAuth() as RecoveryAuth;
-  return (
+  return (<>
     <Pressable accessibilityLabel="Complete recovery" onPress={auth.completePasswordRecovery}>
       <Text>
-        {auth.recoveryEstablishing
+        {auth.recoveryError
+          ? auth.recoveryError
+          : auth.recoveryEstablishing
           ? 'Establishing recovery'
           : auth.passwordRecovery
             ? 'Recovery required'
@@ -77,7 +82,8 @@ function AuthProbe() {
               : 'Ordinary session'}
       </Text>
     </Pressable>
-  );
+    <Pressable accessibilityLabel="Cancel recovery" onPress={() => void auth.cancelPasswordRecovery()} />
+  </>);
 }
 
 describe('AuthProvider password recovery state', () => {
@@ -97,6 +103,44 @@ describe('AuthProvider password recovery state', () => {
     );
   });
 
+  it('scrubs a web recovery URL and replaces the callback route after completion', async () => {
+    const replaceState = vi.fn();
+    vi.stubGlobal('history', { replaceState });
+    vi.mocked(Linking.getInitialURL).mockResolvedValue(
+      'http://localhost:8081/auth/recovery#access_token=recovery-access-token&refresh_token=recovery-refresh-token&type=recovery',
+    );
+    render(<AuthProvider><AuthProbe /></AuthProvider>);
+
+    await screen.findByText('Recovery required');
+    expect(replaceState).toHaveBeenCalledWith(null, '', '/cook');
+    expect(authState.replace).toHaveBeenCalledWith('/cook');
+    fireEvent.press(screen.getByLabelText('Complete recovery'));
+
+    expect(replaceState).toHaveBeenCalledWith(null, '', '/cook');
+    expect(authState.replace).toHaveBeenCalledWith('/cook');
+    vi.unstubAllGlobals();
+  });
+
+  it('recognizes Supabase expired callback fragments without a recovery type', async () => {
+    vi.mocked(Linking.getInitialURL).mockResolvedValue(
+      'pantryrecipe://auth/recovery#error=access_denied&error_code=otp_expired&error_description=Email+link+is+invalid',
+    );
+    render(<AuthProvider><AuthProbe /></AuthProvider>);
+
+    expect(await screen.findByText('This password reset link is invalid or has expired.')).toBeTruthy();
+    expect(supabase.auth.setSession).not.toHaveBeenCalled();
+  });
+
+  it('treats a null setSession result without an error as an invalid recovery', async () => {
+    vi.mocked(supabase.auth.setSession).mockResolvedValue({
+      data: { session: null, user: null },
+      error: null,
+    });
+    render(<AuthProvider><AuthProbe /></AuthProvider>);
+
+    expect(await screen.findByText('This password reset link is invalid or has expired.')).toBeTruthy();
+  });
+
   it('turns a native recovery deep link into a gated recovery session', async () => {
     render(<AuthProvider><AuthProbe /></AuthProvider>);
 
@@ -108,6 +152,7 @@ describe('AuthProvider password recovery state', () => {
 
     fireEvent.press(screen.getByLabelText('Complete recovery'));
     expect(await screen.findByText('Ordinary session')).toBeTruthy();
+    expect(authState.replace).toHaveBeenCalledWith('/cook');
   });
 
   it('gates a web PASSWORD_RECOVERY event before rendering ordinary session content', async () => {
@@ -138,5 +183,30 @@ describe('AuthProvider password recovery state', () => {
       resolveRecovery({ data: { session, user }, error: null });
     });
     expect(await screen.findByText('Recovery required')).toBeTruthy();
+  });
+
+  it('keeps an invalid recovery gated when stale getSession resolves afterward', async () => {
+    let resolvePersisted!: (value: Awaited<ReturnType<typeof supabase.auth.getSession>>) => void;
+    vi.mocked(supabase.auth.getSession).mockReturnValue(new Promise((resolve) => {
+      resolvePersisted = resolve;
+    }));
+    vi.mocked(supabase.auth.setSession).mockResolvedValue({
+      data: { session: null, user: null },
+      error: new Error('Recovery link expired') as never,
+    });
+
+    render(<AuthProvider><AuthProbe /></AuthProvider>);
+    expect(await screen.findByText('This password reset link is invalid or has expired.')).toBeTruthy();
+
+    await act(async () => {
+      resolvePersisted({ data: { session }, error: null });
+    });
+    expect(screen.getByText('This password reset link is invalid or has expired.')).toBeTruthy();
+    expect(screen.queryByText('Ordinary session')).toBeNull();
+
+    await act(async () => {
+      fireEvent.press(screen.getByLabelText('Cancel recovery'));
+    });
+    expect(supabase.auth.signOut).toHaveBeenCalledWith({ scope: 'local' });
   });
 });
