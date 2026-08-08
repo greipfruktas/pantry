@@ -79,6 +79,7 @@ interface UserRecipeRow extends OwnedRow {
 
 interface UserRecipeIngredientRow extends OwnedRow {
   user_recipe_id: string;
+  position: number;
   name: string;
   amount: number | null;
   unit: string | null;
@@ -123,7 +124,7 @@ export interface Database {
       generation_requests: TableDefinition<GenerationRequestRow, 'ingredients' | 'servings'>;
       generated_recipes: TableDefinition<GeneratedRecipeRow, 'generation_request_id' | 'recipe'>;
       user_recipes: TableDefinition<UserRecipeRow, 'title' | 'servings'>;
-      user_recipe_ingredients: TableDefinition<UserRecipeIngredientRow, 'user_recipe_id' | 'name'>;
+      user_recipe_ingredients: TableDefinition<UserRecipeIngredientRow, 'user_recipe_id' | 'position' | 'name'>;
       user_recipe_steps: TableDefinition<UserRecipeStepRow, 'user_recipe_id' | 'position' | 'instruction'>;
       favorites: TableDefinition<FavoriteRow, 'user_recipe_id'>;
       nutrition_calculations: TableDefinition<NutritionCalculationRow, 'user_recipe_id' | 'status'>;

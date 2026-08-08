@@ -20,6 +20,7 @@ interface IngredientDraft {
 export interface RecipeEditorProps {
   onFavoriteChange?: (favorite: boolean) => Promise<UserRecipe>;
   onMarkCooked?: () => Promise<UserRecipe>;
+  onReload?: () => Promise<UserRecipe>;
   onSave: (recipe: UserRecipe, version: number) => Promise<UserRecipe>;
   recipe: UserRecipe;
 }
@@ -56,6 +57,7 @@ function isConflict(error: unknown): boolean {
 export function RecipeEditor({
   onFavoriteChange,
   onMarkCooked,
+  onReload,
   onSave,
   recipe,
 }: RecipeEditorProps) {
@@ -70,14 +72,20 @@ export function RecipeEditor({
   const [saving, setSaving] = useState(false);
   const [markingCooked, setMarkingCooked] = useState(false);
   const [favoriting, setFavoriting] = useState(false);
+  const [conflicted, setConflicted] = useState(false);
+  const [reloading, setReloading] = useState(false);
+
+  function replaceDraft(updated: UserRecipe) {
+    setPersisted(updated);
+    setTitle(updated.title);
+    setServings(String(updated.servings));
+    setIngredients(ingredientDrafts(updated.ingredients));
+    setSteps(updated.steps);
+    setNotes(updated.notes ?? '');
+  }
 
   useEffect(() => {
-    setPersisted(recipe);
-    setTitle(recipe.title);
-    setServings(String(recipe.servings));
-    setIngredients(ingredientDrafts(recipe.ingredients));
-    setSteps(recipe.steps);
-    setNotes(recipe.notes ?? '');
+    replaceDraft(recipe);
   }, [recipe.id, recipe.version]);
 
   useEffect(() => {
@@ -126,19 +134,33 @@ export function RecipeEditor({
     setSaving(true);
     try {
       const updated = await onSave(draft, persisted.version);
-      setPersisted(updated);
-      setTitle(updated.title);
-      setServings(String(updated.servings));
-      setIngredients(ingredientDrafts(updated.ingredients));
-      setSteps(updated.steps);
-      setNotes(updated.notes ?? '');
+      replaceDraft(updated);
+      setConflicted(false);
       setStatus('Changes saved.');
     } catch (saveError) {
-      setError(isConflict(saveError)
-        ? 'This recipe changed somewhere else. Reload it before saving again.'
+      const conflict = isConflict(saveError);
+      setConflicted(conflict);
+      setError(conflict
+        ? 'This recipe changed somewhere else.'
         : 'We couldn’t save your changes. Your edits are still here.');
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function loadLatest() {
+    if (!onReload) return;
+    setReloading(true);
+    setError(null);
+    try {
+      const latest = await onReload();
+      replaceDraft(latest);
+      setConflicted(false);
+      setStatus('Latest version loaded.');
+    } catch {
+      setError('We couldn’t load the latest version. Your edits are still here.');
+    } finally {
+      setReloading(false);
     }
   }
 
@@ -182,6 +204,18 @@ export function RecipeEditor({
       </View>
 
       {error ? <AppText accessibilityRole="alert">{error}</AppText> : null}
+      {conflicted && onReload ? (
+        <View style={styles.conflictCard}>
+          <AppText>Loading the latest version will discard your unsaved edits.</AppText>
+          <AppButton
+            accessibilityLabel="Discard edits and load latest"
+            loading={reloading}
+            onPress={() => void loadLatest()}
+          >
+            Discard edits and load latest
+          </AppButton>
+        </View>
+      ) : null}
       {status ? <AppText accessibilityLiveRegion="polite">{status}</AppText> : null}
 
       <View style={styles.card}>
@@ -352,4 +386,12 @@ const styles = StyleSheet.create({
   editorRow: { gap: tokens.spacing.small },
   actions: { gap: tokens.spacing.small },
   secondaryButton: { alignSelf: 'flex-start' },
+  conflictCard: {
+    backgroundColor: tokens.colors.surface,
+    borderColor: tokens.colors.controlBorder,
+    borderRadius: tokens.radius.medium,
+    borderWidth: 1,
+    gap: tokens.spacing.small,
+    padding: tokens.spacing.medium,
+  },
 });

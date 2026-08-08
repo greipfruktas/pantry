@@ -18,6 +18,8 @@ describe('recipe library migration', () => {
     expect(migration).toContain('revoke insert, update, delete on public.user_recipes from authenticated');
     expect(migration).toMatch(/save_generated_recipe[\s\S]*?security definer/iu);
     expect(migration).toMatch(/update_user_recipe[\s\S]*?security definer/iu);
+    expect(migration).toContain('create or replace function public.validate_recipe_snapshot');
+    expect(migration).toMatch(/update_user_recipe[\s\S]*?perform public\.validate_recipe_snapshot\(recipe\)/iu);
   });
 
   it('implements history and favorites without touching generated recipes or pantry rows', () => {

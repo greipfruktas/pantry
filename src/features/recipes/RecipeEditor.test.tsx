@@ -70,9 +70,7 @@ describe('RecipeEditor', () => {
     fireEvent.changeText(screen.getByLabelText('Recipe title'), 'Still my edit');
     fireEvent.press(screen.getByLabelText('Save changes'));
 
-    expect(await screen.findByText(
-      'This recipe changed somewhere else. Reload it before saving again.',
-    )).toBeTruthy();
+    expect(await screen.findByText('This recipe changed somewhere else.')).toBeTruthy();
     expect(screen.getByLabelText('Recipe title').props.value).toBe('Still my edit');
   });
 
@@ -105,5 +103,27 @@ describe('RecipeEditor', () => {
     view.rerender(<RecipeEditor onSave={vi.fn()} recipe={{ ...initial, isFavorite: true }} />);
 
     expect(screen.getByLabelText('Recipe title').props.value).toBe('Unsaved title');
+  });
+
+  it('explicitly discards stale edits and loads the latest version after a conflict', async () => {
+    const conflict = Object.assign(new Error('RECIPE_CONFLICT'), { code: 'RECIPE_CONFLICT' });
+    const latest = savedRecipe({ title: 'Latest title', version: 4 });
+    const onReload = vi.fn().mockResolvedValue(latest);
+    render(
+      <RecipeEditor
+        onReload={onReload}
+        onSave={vi.fn().mockRejectedValue(conflict)}
+        recipe={savedRecipe()}
+      />,
+    );
+    fireEvent.changeText(screen.getByLabelText('Recipe title'), 'Stale local edit');
+    fireEvent.press(screen.getByLabelText('Save changes'));
+
+    expect(await screen.findByText('Loading the latest version will discard your unsaved edits.')).toBeTruthy();
+    fireEvent.press(screen.getByLabelText('Discard edits and load latest'));
+
+    await waitFor(() => expect(onReload).toHaveBeenCalledTimes(1));
+    expect(screen.getByLabelText('Recipe title').props.value).toBe('Latest title');
+    expect(screen.getByText('Latest version loaded.')).toBeTruthy();
   });
 });

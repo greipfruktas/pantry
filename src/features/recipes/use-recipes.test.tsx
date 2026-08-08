@@ -116,4 +116,29 @@ describe('recipe query hooks', () => {
       isFavorite: true,
     });
   });
+
+  it('does not let a delayed edit response erase newer cooked or favorite metadata', async () => {
+    const latest = savedRecipe({
+      cookedAt: '2026-08-08T09:00:00.000Z',
+      isFavorite: true,
+    });
+    const edited = savedRecipe({ title: 'Edited title', version: 1 });
+    queryClient.setQueryData(['recipes', 'user-1', 'detail', latest.id], latest);
+    vi.mocked(repository.updateUserRecipe).mockResolvedValue(edited);
+    const { result } = renderHook(() => useRecipeMutations(), { wrapper });
+
+    let update!: Promise<UserRecipe>;
+    act(() => {
+      update = result.current.updateUserRecipe({ recipe: edited, version: 0 });
+    });
+    await act(async () => {
+      await update;
+    });
+
+    expect(queryClient.getQueryData(['recipes', 'user-1', 'detail', latest.id])).toEqual({
+      ...edited,
+      cookedAt: latest.cookedAt,
+      isFavorite: true,
+    });
+  });
 });

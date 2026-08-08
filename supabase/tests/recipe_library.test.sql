@@ -67,7 +67,7 @@ grant execute on function tests.get_recipe_test_uid(text) to authenticated;
 
 begin;
 
-select plan(17);
+select plan(20);
 
 select tests.create_recipe_test_user('recipe-owner');
 select tests.create_recipe_test_user('recipe-other');
@@ -129,7 +129,12 @@ select is(
 create temporary table updated_recipe as
 select public.update_user_recipe(
   0,
-  (select recipe || '{"title":"My version","notes":"More pepper"}'::jsonb from saved_recipe)
+  (
+    select
+      (recipe - array['sourceGeneratedRecipeId', 'version', 'cookedAt', 'isFavorite'])
+      || '{"title":"My version","notes":"More pepper"}'::jsonb
+    from saved_recipe
+  )
 ) as recipe;
 
 select is(
@@ -167,12 +172,48 @@ select throws_ok(
   $$
     select public.update_user_recipe(
       0,
-      (select recipe from saved_recipe)
+      (
+        select recipe - array['sourceGeneratedRecipeId', 'version', 'cookedAt', 'isFavorite']
+        from saved_recipe
+      )
     )
   $$,
   '40001',
   'RECIPE_CONFLICT',
   'a stale edit gets the stable optimistic conflict code'
+);
+
+select throws_ok(
+  $$
+    select public.update_user_recipe(
+      1,
+      (
+        select
+          (recipe - array['sourceGeneratedRecipeId', 'version', 'cookedAt', 'isFavorite'])
+          || '{"ingredients":[]}'::jsonb
+        from updated_recipe
+      )
+    )
+  $$,
+  '22023',
+  'INVALID_RECIPE',
+  'an invalid empty ingredient snapshot is rejected before any write'
+);
+
+select is(
+  (select version from public.user_recipes where id = (select (recipe ->> 'id')::uuid from saved_recipe)),
+  1,
+  'invalid input leaves the optimistic version unchanged'
+);
+
+select is(
+  (
+    select count(*)::integer
+    from public.user_recipe_ingredients
+    where user_recipe_id = (select (recipe ->> 'id')::uuid from saved_recipe)
+  ),
+  1,
+  'invalid input leaves the ingredient snapshot unchanged'
 );
 
 select lives_ok(

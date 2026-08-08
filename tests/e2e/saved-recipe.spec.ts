@@ -51,8 +51,10 @@ test('saves, edits, cooks, favorites, and reloads a personal snapshot', async ({
     sourceGeneratedRecipeId: generatedId,
     version: 0,
   };
+  let generatedSourceWrites = 0;
 
   await page.route('**/rest/v1/generated_recipes**', async (route) => {
+    if (route.request().method() !== 'GET') generatedSourceWrites += 1;
     await route.fulfill({
       contentType: 'application/json',
       json: { id: generatedId, recipe: { ...generated, id: 'provider-id' } },
@@ -109,5 +111,5 @@ test('saves, edits, cooks, favorites, and reloads a personal snapshot', async ({
   await expect(page.getByRole('heading', { name: 'Favorites' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Cooking history' })).toBeVisible();
   await expect(page.getByText('My tomato plate').first()).toBeVisible();
-  expect(generated.title).toBe('Provider tomato plate');
+  expect(generatedSourceWrites).toBe(0);
 });

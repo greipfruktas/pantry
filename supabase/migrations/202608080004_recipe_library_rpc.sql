@@ -20,6 +20,185 @@ add constraint user_recipe_ingredients_position_key unique (user_id, user_recipe
 grant insert (position) on public.user_recipe_ingredients to authenticated;
 grant update (position) on public.user_recipe_ingredients to authenticated;
 
+create or replace function public.validate_recipe_snapshot(recipe jsonb)
+returns void
+language plpgsql
+immutable
+security invoker
+set search_path = ''
+as $$
+declare
+  ingredient jsonb;
+  instruction jsonb;
+  nutrition jsonb;
+  nutrient_container jsonb;
+  nutrient_key text;
+  nutrient_value numeric;
+  unmatched_index jsonb;
+begin
+  if recipe is null or jsonb_typeof(recipe) is distinct from 'object' then
+    raise invalid_parameter_value using message = 'INVALID_RECIPE';
+  end if;
+
+  if exists (
+    select 1
+    from jsonb_object_keys(recipe) as key(name)
+    where key.name not in ('id', 'title', 'servings', 'ingredients', 'steps', 'nutrition', 'notes')
+  ) then
+    raise invalid_parameter_value using message = 'INVALID_RECIPE';
+  end if;
+
+  if jsonb_typeof(recipe -> 'title') is distinct from 'string'
+    or btrim(recipe ->> 'title') = ''
+  then
+    raise invalid_parameter_value using message = 'INVALID_RECIPE';
+  end if;
+  if jsonb_typeof(recipe -> 'servings') is distinct from 'number' then
+    raise invalid_parameter_value using message = 'INVALID_RECIPE';
+  end if;
+  if (recipe ->> 'servings')::numeric <= 0 then
+    raise invalid_parameter_value using message = 'INVALID_RECIPE';
+  end if;
+
+  if recipe ? 'notes'
+    and recipe -> 'notes' <> 'null'::jsonb
+    and jsonb_typeof(recipe -> 'notes') is distinct from 'string'
+  then
+    raise invalid_parameter_value using message = 'INVALID_RECIPE';
+  end if;
+
+  if jsonb_typeof(recipe -> 'ingredients') is distinct from 'array'
+    or jsonb_array_length(recipe -> 'ingredients') = 0
+    or jsonb_typeof(recipe -> 'steps') is distinct from 'array'
+    or jsonb_array_length(recipe -> 'steps') = 0
+  then
+    raise invalid_parameter_value using message = 'INVALID_RECIPE';
+  end if;
+
+  for ingredient in select value from jsonb_array_elements(recipe -> 'ingredients')
+  loop
+    if jsonb_typeof(ingredient) is distinct from 'object'
+      or jsonb_typeof(ingredient -> 'name') is distinct from 'string'
+      or btrim(ingredient ->> 'name') = ''
+    then
+      raise invalid_parameter_value using message = 'INVALID_RECIPE';
+    end if;
+
+    if exists (
+      select 1
+      from jsonb_object_keys(ingredient) as key(name)
+      where key.name not in ('name', 'amount', 'unit', 'classification')
+    ) then
+      raise invalid_parameter_value using message = 'INVALID_RECIPE';
+    end if;
+
+    if ingredient ? 'amount' then
+      if jsonb_typeof(ingredient -> 'amount') is distinct from 'number' then
+        raise invalid_parameter_value using message = 'INVALID_RECIPE';
+      end if;
+      if (ingredient ->> 'amount')::numeric < 0 then
+        raise invalid_parameter_value using message = 'INVALID_RECIPE';
+      end if;
+    end if;
+
+    if ingredient ? 'unit' then
+      if jsonb_typeof(ingredient -> 'unit') is distinct from 'string'
+        or btrim(ingredient ->> 'unit') = ''
+      then
+        raise invalid_parameter_value using message = 'INVALID_RECIPE';
+      end if;
+    end if;
+
+    if ingredient ? 'classification'
+      and (
+        jsonb_typeof(ingredient -> 'classification') is distinct from 'string'
+        or ingredient ->> 'classification' <> 'optional'
+      )
+    then
+      raise invalid_parameter_value using message = 'INVALID_RECIPE';
+    end if;
+  end loop;
+
+  for instruction in select value from jsonb_array_elements(recipe -> 'steps')
+  loop
+    if jsonb_typeof(instruction) is distinct from 'string' then
+      raise invalid_parameter_value using message = 'INVALID_RECIPE';
+    end if;
+    if btrim(instruction #>> '{}') = '' then
+      raise invalid_parameter_value using message = 'INVALID_RECIPE';
+    end if;
+  end loop;
+
+  nutrition := recipe -> 'nutrition';
+  if jsonb_typeof(nutrition) is distinct from 'object'
+    or coalesce(nutrition ->> 'status', '') not in ('confirmed', 'estimated', 'incomplete')
+    or jsonb_typeof(nutrition -> 'unmatched') is distinct from 'array'
+  then
+    raise invalid_parameter_value using message = 'INVALID_RECIPE';
+  end if;
+
+  if exists (
+    select 1
+    from jsonb_object_keys(nutrition) as key(name)
+    where key.name not in ('status', 'totals', 'perServing', 'unmatched')
+  ) then
+    raise invalid_parameter_value using message = 'INVALID_RECIPE';
+  end if;
+
+  for unmatched_index in select value from jsonb_array_elements(nutrition -> 'unmatched')
+  loop
+    if jsonb_typeof(unmatched_index) is distinct from 'number' then
+      raise invalid_parameter_value using message = 'INVALID_RECIPE';
+    end if;
+    if (unmatched_index #>> '{}')::numeric < 0
+      or (unmatched_index #>> '{}')::numeric <> trunc((unmatched_index #>> '{}')::numeric)
+    then
+      raise invalid_parameter_value using message = 'INVALID_RECIPE';
+    end if;
+  end loop;
+
+  if nutrition ->> 'status' = 'incomplete' then
+    if nutrition -> 'totals' is distinct from 'null'::jsonb
+      or nutrition -> 'perServing' is distinct from 'null'::jsonb
+    then
+      raise invalid_parameter_value using message = 'INVALID_RECIPE';
+    end if;
+    return;
+  end if;
+
+  if jsonb_array_length(nutrition -> 'unmatched') <> 0
+    or jsonb_typeof(nutrition -> 'totals') is distinct from 'object'
+    or jsonb_typeof(nutrition -> 'perServing') is distinct from 'object'
+  then
+    raise invalid_parameter_value using message = 'INVALID_RECIPE';
+  end if;
+
+  foreach nutrient_container in array array[nutrition -> 'totals', nutrition -> 'perServing']
+  loop
+    if exists (
+      select 1
+      from jsonb_object_keys(nutrient_container) as key(name)
+      where key.name not in ('calories', 'protein', 'carbohydrates', 'fat')
+    ) then
+      raise invalid_parameter_value using message = 'INVALID_RECIPE';
+    end if;
+    foreach nutrient_key in array array['calories', 'protein', 'carbohydrates', 'fat']
+    loop
+      if jsonb_typeof(nutrient_container -> nutrient_key) is distinct from 'number' then
+        raise invalid_parameter_value using message = 'INVALID_RECIPE';
+      end if;
+      nutrient_value := (nutrient_container ->> nutrient_key)::numeric;
+      if nutrient_value < 0
+        or (nutrient_key = 'calories' and nutrient_value > 1000000)
+        or (nutrient_key <> 'calories' and nutrient_value > 100000)
+      then
+        raise invalid_parameter_value using message = 'INVALID_RECIPE';
+      end if;
+    end loop;
+  end loop;
+end;
+$$;
+
 create or replace function public.recipe_snapshot_json(recipe_id uuid)
 returns jsonb
 language sql
@@ -116,6 +295,8 @@ begin
     raise no_data_found using message = 'RECIPE_UNAVAILABLE';
   end if;
 
+  perform public.validate_recipe_snapshot(generated);
+
   insert into public.user_recipes (
     source_generated_recipe_id,
     title,
@@ -167,11 +348,21 @@ set search_path = ''
 as $$
 declare
   authenticated_user_id uuid := auth.uid();
-  saved_recipe_id uuid := (recipe ->> 'id')::uuid;
+  saved_recipe_id uuid;
 begin
   if authenticated_user_id is null then
     raise insufficient_privilege using message = 'authentication required';
   end if;
+
+  perform public.validate_recipe_snapshot(recipe);
+  if jsonb_typeof(recipe -> 'id') is distinct from 'string' then
+    raise invalid_parameter_value using message = 'INVALID_RECIPE';
+  end if;
+  begin
+    saved_recipe_id := (recipe ->> 'id')::uuid;
+  exception when invalid_text_representation then
+    raise invalid_parameter_value using message = 'INVALID_RECIPE';
+  end;
 
   update public.user_recipes as stored_recipe
   set
@@ -307,6 +498,7 @@ as $$
 $$;
 
 revoke all on function public.recipe_snapshot_json(uuid) from public, anon;
+revoke all on function public.validate_recipe_snapshot(jsonb) from public, anon, authenticated;
 revoke all on function public.get_user_recipe(uuid) from public, anon;
 revoke all on function public.save_generated_recipe(uuid) from public, anon;
 revoke all on function public.update_user_recipe(integer, jsonb) from public, anon;

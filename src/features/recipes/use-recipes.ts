@@ -79,6 +79,16 @@ export function useRecipeMutations() {
       : recipe);
   }
 
+  function cacheEditedRecipe(recipe: UserRecipe) {
+    queryClient.setQueryData<UserRecipe>(keys.detail(recipe.id), (current) => current
+      ? {
+        ...recipe,
+        cookedAt: current.cookedAt,
+        isFavorite: current.isFavorite,
+      }
+      : recipe);
+  }
+
   function refreshLists() {
     return Promise.all([
       queryClient.invalidateQueries({ queryKey: keys.history }),
@@ -98,7 +108,7 @@ export function useRecipeMutations() {
       updateUserRecipe(recipe, version)
     ),
     onSuccess: (recipe) => {
-      cacheRecipe(recipe);
+      cacheEditedRecipe(recipe);
       return refreshLists();
     },
   });
