@@ -80,7 +80,7 @@ export function SignInScreen({ onShowSignUp }: SignInScreenProps) {
 
   return (
     <Screen contentContainerStyle={styles.content}>
-      <AppText variant="title">Welcome back</AppText>
+      <AppText accessibilityRole="header" variant="title">Welcome back</AppText>
       <AppText color="muted">Sign in to sync your pantry and recipes.</AppText>
       <AppText variant="label">Email</AppText>
       <TextInput

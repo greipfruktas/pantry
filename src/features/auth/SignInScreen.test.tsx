@@ -72,6 +72,12 @@ describe('SignInScreen', () => {
     resetPasswordForEmail.mockResolvedValue({ data: {}, error: null });
   });
 
+  it('exposes its visible title as the sign-in heading', () => {
+    render(<SignInScreen onShowSignUp={vi.fn()} />);
+
+    expect(screen.getByRole('header', { name: 'Welcome back' })).toBeTruthy();
+  });
+
   it('submits the entered email and password to Supabase', async () => {
     render(<SignInScreen onShowSignUp={vi.fn()} />);
 

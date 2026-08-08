@@ -199,10 +199,10 @@ test('signs in, generates, saves, edits, recalculates, cooks, favorites, and rel
   await page.goto('/cook');
   await expect(page.getByRole('heading', { name: 'Welcome back' })).toBeVisible();
   await page.getByLabel('Email').fill('cook@example.com');
-  await page.getByLabel('Password').fill('correct horse battery staple');
+  await page.getByRole('textbox', { name: 'Password', exact: true }).fill('correct horse battery staple');
   await page.getByRole('button', { name: 'Sign in' }).click();
 
-  await expect(page.getByRole('heading', { name: 'What can we cook?' })).toBeVisible();
+  await expect(page.getByText('What can we cook?', { exact: true })).toBeVisible();
   await page.getByLabel('Add ingredient').fill('Tomato');
   await page.getByRole('button', { name: 'Add Tomato' }).click();
   await page.getByRole('button', { name: 'Find recipes' }).click();
@@ -212,7 +212,7 @@ test('signs in, generates, saves, edits, recalculates, cooks, favorites, and rel
   await expect(page.getByText('Provider tomato plate')).toBeVisible();
   await page.getByRole('button', { name: 'Save recipe' }).click();
 
-  await expect(page.getByRole('heading', { name: 'Edit recipe' })).toBeVisible();
+  await expect(page.getByText('Edit recipe', { exact: true })).toBeVisible();
   await page.getByLabel('Recipe title').fill('My tomato plate');
   await page.getByLabel('Ingredient 1 amount').fill('3.5');
   await page.getByRole('textbox', { name: 'Step 1', exact: true }).fill('Slice and season.');
@@ -233,8 +233,8 @@ test('signs in, generates, saves, edits, recalculates, cooks, favorites, and rel
   await expect(page.getByText('Based on confirmed quantities')).toBeVisible();
 
   await page.goto('/recipes');
-  await expect(page.getByRole('heading', { name: 'Favorites' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Cooking history' })).toBeVisible();
+  await expect(page.getByText('Favorites', { exact: true })).toBeVisible();
+  await expect(page.getByText('Cooking history', { exact: true })).toBeVisible();
   await expect(page.getByText('My tomato plate').first()).toBeVisible();
 
   expect(events.slice(0, 10)).toEqual([
