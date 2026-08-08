@@ -36,8 +36,18 @@ async function defaultCalculateNutrition(
 }
 
 function displayNumber(value: number): string {
-  if (Number.isInteger(value)) return String(value);
-  return value.toFixed(3).replace(/0+$/u, '').replace(/\.$/u, '');
+  const text = String(value);
+  const match = /^(-?)(\d+)(?:\.(\d+))?e([+-]?\d+)$/iu.exec(text);
+  if (!match) return text;
+
+  const [, sign, whole, fractional = '', exponentText] = match;
+  const digits = `${whole}${fractional}`;
+  const decimalIndex = whole.length + Number(exponentText);
+  if (decimalIndex <= 0) return `${sign}0.${'0'.repeat(-decimalIndex)}${digits}`;
+  if (decimalIndex >= digits.length) {
+    return `${sign}${digits}${'0'.repeat(decimalIndex - digits.length)}`;
+  }
+  return `${sign}${digits.slice(0, decimalIndex)}.${digits.slice(decimalIndex)}`;
 }
 
 function parseQuantityText(text: string): number | null {
@@ -54,6 +64,9 @@ function asEstimate(nutrition: NutritionResult): NutritionResult {
 
 function initialDrafts(ingredients: IngredientInput[]): IngredientDraft[] {
   return ingredients.map((ingredient) => ({
+    amount: ingredient.amount !== undefined && ingredient.amount > 0
+      ? ingredient.amount
+      : undefined,
     amountText: ingredient.amount === undefined ? '' : displayNumber(ingredient.amount),
     confirmed: false,
     included: ingredient.classification !== 'optional',
@@ -68,10 +81,15 @@ function confirmedIngredients(
   const selected = ingredients.flatMap((ingredient, index) => {
     const draft = drafts[index];
     if (!draft?.included) return [];
-    const amount = parseQuantityText(draft.amountText);
     const unit = draft.unitText.trim();
-    if (!draft.confirmed || amount === null || !unit) return [null];
-    return [{ ...ingredient, amount, unit }];
+    if (
+      !draft.confirmed
+      || draft.amount === undefined
+      || !Number.isFinite(draft.amount)
+      || draft.amount <= 0
+      || !unit
+    ) return [null];
+    return [{ ...ingredient, amount: draft.amount, unit }];
   });
   if (selected.length === 0 || selected.some((ingredient) => ingredient === null)) return null;
   return selected as IngredientInput[];
@@ -84,11 +102,10 @@ function includedIngredients(
   return ingredients.flatMap((ingredient, index) => {
     const draft = drafts[index];
     if (!draft?.included) return [];
-    const amount = parseQuantityText(draft.amountText);
     const unit = draft.unitText.trim();
     return [{
       ...ingredient,
-      amount: amount ?? ingredient.amount,
+      amount: draft.amount ?? ingredient.amount,
       unit: unit || ingredient.unit,
     }];
   });
@@ -182,10 +199,12 @@ export function RecipeDetailScreen({
     const baseServings = recipe.servings;
     setRecipe(scaleRecipe(recipe, servings));
     setDrafts((current) => current.map((draft) => {
-      const amount = parseQuantityText(draft.amountText);
-      return amount === null ? draft : {
+      if (draft.amount === undefined) return draft;
+      const amount = scaleDecimal(draft.amount, servings, baseServings);
+      return {
         ...draft,
-        amountText: displayNumber(scaleDecimal(amount, servings, baseServings)),
+        amount,
+        amountText: displayNumber(amount),
       };
     }));
     setConfirmationRevision((revision) => revision === 0 ? 0 : revision + 1);
@@ -194,7 +213,7 @@ export function RecipeDetailScreen({
   function changeAmount(index: number, text: string) {
     invalidateConfirmedNutrition();
     setDrafts((current) => current.map((draft, draftIndex) => draftIndex === index
-      ? { ...draft, amountError: undefined, amountText: text, confirmed: false }
+      ? { ...draft, amount: undefined, amountError: undefined, amountText: text, confirmed: false }
       : draft));
   }
 
@@ -211,7 +230,13 @@ export function RecipeDetailScreen({
       return;
     }
     setDrafts((current) => current.map((value, draftIndex) => draftIndex === index
-      ? { ...value, amountError: undefined, amountText: displayNumber(amount), confirmed: false }
+      ? {
+        ...value,
+        amount,
+        amountError: undefined,
+        amountText: displayNumber(amount),
+        confirmed: false,
+      }
       : value));
     updateIngredient(index, { amount, unit: ingredient.unit });
   }
@@ -245,7 +270,7 @@ export function RecipeDetailScreen({
     const draft = drafts[index];
     const ingredient = recipe?.ingredients[index];
     if (!draft || !ingredient || !draft.included) return;
-    const amount = parseQuantityText(draft.amountText);
+    const amount = draft.amount ?? parseQuantityText(draft.amountText);
     const unit = draft.unitText.trim();
     invalidateConfirmedNutrition();
     if (amount === null || !unit) {
@@ -263,6 +288,7 @@ export function RecipeDetailScreen({
     setDrafts((current) => current.map((value, draftIndex) => draftIndex === index
       ? {
         ...value,
+        amount,
         amountError: undefined,
         amountText: displayNumber(amount),
         confirmed: true,

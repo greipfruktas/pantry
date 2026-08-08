@@ -5,6 +5,7 @@ import { tokens } from '@/src/theme/tokens';
 import { AppText } from '@/src/ui/Text';
 
 export interface IngredientDraft {
+  amount?: number;
   amountError?: string;
   amountText: string;
   confirmed: boolean;
