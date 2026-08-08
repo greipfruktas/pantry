@@ -1,0 +1,105 @@
+import { describe, expect, it } from 'vitest';
+
+import { validateRecipeCandidate } from './generation';
+import { scaleRecipe } from './recipes';
+import { recipeFixture, requestFixture } from './test-fixtures';
+
+describe('validateRecipeCandidate', () => {
+  it('rejects an unlisted staple when optional additions are disabled', () => {
+    const request = requestFixture({ available: ['egg'], allowOptional: false });
+
+    expect(() => validateRecipeCandidate(recipeFixture({ ingredients: ['egg', 'oil'] }), request))
+      .toThrow('UNAVAILABLE_INGREDIENT:oil');
+  });
+
+  it('blocks allergens even when listed as available', () => {
+    const request = requestFixture({ available: ['peanut'], allergens: ['peanut'] });
+
+    expect(() => validateRecipeCandidate(recipeFixture({ ingredients: ['peanut'] }), request))
+      .toThrow('ALLERGEN:peanut');
+  });
+
+  it('rejects a candidate whose servings do not match the request', () => {
+    const request = requestFixture({ requestedServings: 2 });
+
+    expect(() => validateRecipeCandidate(recipeFixture({ servings: 4 }), request))
+      .toThrow('SERVINGS_MISMATCH:4');
+  });
+
+  it('matches allergens after Unicode, whitespace, and case normalization', () => {
+    const request = requestFixture({ allergens: [' Cr\u00e8me   Br\u00fbl\u00e9e '] });
+
+    expect(() => validateRecipeCandidate(recipeFixture({ ingredients: ['CRE\u0300ME BRU\u0302LE\u0301E'] }), request))
+      .toThrow('ALLERGEN:cr\u00e8me br\u00fbl\u00e9e');
+  });
+
+  it('permits implicit water without an optional classification', () => {
+    const request = requestFixture({ available: ['egg'], allowOptional: false });
+
+    expect(validateRecipeCandidate(recipeFixture({ ingredients: ['egg', 'water'] }), request)).toMatchObject({
+      ingredients: [
+        { name: 'egg' },
+        { name: 'water' },
+      ],
+    });
+  });
+
+  it('permits a non-available ingredient only when it is labeled optional', () => {
+    const request = requestFixture({ available: ['egg'], allowOptional: true });
+
+    expect(validateRecipeCandidate(recipeFixture({
+      ingredients: [
+        'egg',
+        { name: 'oil', classification: 'optional' },
+      ],
+    }), request)).toMatchObject({
+      ingredients: [
+        { name: 'egg' },
+        { name: 'oil', classification: 'optional' },
+      ],
+    });
+  });
+
+  it('rejects an unlabeled optional addition', () => {
+    const request = requestFixture({ available: ['egg'], allowOptional: true });
+
+    expect(() => validateRecipeCandidate(recipeFixture({ ingredients: ['egg', 'oil'] }), request))
+      .toThrow('UNAVAILABLE_INGREDIENT:oil');
+  });
+});
+
+describe('scaleRecipe', () => {
+  it('scales fractional ingredient amounts and total nutrition by the requested serving ratio', () => {
+    const recipe = recipeFixture({
+      servings: 2,
+      calories: 1000,
+      ingredients: [{ name: 'egg', amount: 0.75, unit: 'each' }],
+    });
+
+    const doubled = scaleRecipe(recipe, 4);
+
+    expect(doubled.ingredients[0]?.amount).toBe(1.5);
+    expect(doubled.nutrition).toEqual({
+      status: 'confirmed',
+      totals: { calories: 2000, protein: 48, carbohydrates: 8, fat: 60 },
+      perServing: { calories: 500, protein: 12, carbohydrates: 2, fat: 15 },
+      unmatched: [],
+    });
+  });
+
+  it('uses decimal ratios for non-binary-exact quantities', () => {
+    const recipe = recipeFixture({
+      servings: 3,
+      calories: 0.3,
+      ingredients: [{ name: 'egg', amount: 0.3, unit: 'each' }],
+    });
+
+    const scaled = scaleRecipe(recipe, 2);
+
+    expect(scaled.ingredients[0]?.amount).toBe(0.2);
+    expect(scaled.nutrition).toMatchObject({
+      totals: { calories: 0.2 },
+      perServing: { calories: 0.1 },
+    });
+  });
+});

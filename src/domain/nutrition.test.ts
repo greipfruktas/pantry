@@ -1,0 +1,43 @@
+import { describe, expect, it } from 'vitest';
+
+import { calculateNutrition } from './nutrition';
+
+describe('calculateNutrition', () => {
+  it('returns incomplete nutrition without fabricating a value', () => {
+    expect(calculateNutrition([{ grams: 100, nutrients: null }], 2)).toEqual({
+      status: 'incomplete', totals: null, perServing: null, unmatched: [0],
+    });
+  });
+
+  it('calculates decimal totals and per-serving values without rounding', () => {
+    expect(calculateNutrition([
+      {
+        grams: 37.5,
+        nutrients: { calories: 123.4, protein: 10.25, carbohydrates: 7.5, fat: 3.125 },
+      },
+      {
+        grams: 12.5,
+        nutrients: { calories: 200, protein: 4, carbohydrates: 8, fat: 16 },
+      },
+    ], 2)).toEqual({
+      status: 'confirmed',
+      totals: { calories: 71.275, protein: 4.34375, carbohydrates: 3.8125, fat: 3.171875 },
+      perServing: { calories: 35.6375, protein: 2.171875, carbohydrates: 1.90625, fat: 1.5859375 },
+      unmatched: [],
+    });
+  });
+
+  it('returns incomplete nutrition for every unmatched line', () => {
+    expect(calculateNutrition([
+      { grams: 50, nutrients: null },
+      { grams: 10, nutrients: { calories: 10, protein: 1, carbohydrates: 2, fat: 0 } },
+      { grams: 20, nutrients: null },
+    ], 2)).toEqual({
+      status: 'incomplete', totals: null, perServing: null, unmatched: [0, 2],
+    });
+  });
+
+  it('rejects zero servings instead of dividing by zero', () => {
+    expect(() => calculateNutrition([], 0)).toThrow('INVALID_SERVINGS');
+  });
+});
