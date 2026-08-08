@@ -16,7 +16,7 @@ export interface IngredientPickerProps {
 
 function pantryIngredient(item: PantryItem): IngredientInput {
   return {
-    name: item.user_label || item.name,
+    name: item.name,
     ...(item.quantity != null ? { amount: item.quantity } : {}),
     ...(item.unit ? { unit: item.unit } : {}),
   };
@@ -24,15 +24,18 @@ function pantryIngredient(item: PantryItem): IngredientInput {
 
 export function IngredientPicker({ ingredients, onChange, pantryItems }: IngredientPickerProps) {
   const [input, setInput] = useState('');
+  const [displayNames, setDisplayNames] = useState<Record<string, string>>({});
   const trimmedInput = input.trim();
   const selectedNames = new Set(ingredients.map((ingredient) => normalizeIngredientName(ingredient.name)));
   const availablePantry = pantryItems.filter((item) => !selectedNames.has(
     item.normalized_name || normalizeIngredientName(item.name),
   ));
 
-  function add(ingredient: IngredientInput) {
-    if (selectedNames.has(normalizeIngredientName(ingredient.name))) return;
+  function add(ingredient: IngredientInput, displayName = ingredient.name) {
+    const key = normalizeIngredientName(ingredient.name);
+    if (selectedNames.has(key)) return;
     onChange([...ingredients, ingredient]);
+    setDisplayNames((current) => ({ ...current, [key]: displayName }));
     setInput('');
   }
 
@@ -66,7 +69,7 @@ export function IngredientPicker({ ingredients, onChange, pantryItems }: Ingredi
             onPress={() => onChange(ingredients.filter((candidate) => candidate !== ingredient))}
             style={styles.chip}
           >
-            <AppText>{ingredient.name}</AppText>
+            <AppText>{displayNames[normalizeIngredientName(ingredient.name)] || ingredient.name}</AppText>
             <AppText color="muted">×</AppText>
           </Pressable>
         ))}
@@ -78,7 +81,7 @@ export function IngredientPicker({ ingredients, onChange, pantryItems }: Ingredi
             accessibilityLabel={`Use ${item.name} from pantry`}
             accessibilityRole="button"
             key={item.id}
-            onPress={() => add(pantryIngredient(item))}
+            onPress={() => add(pantryIngredient(item), item.user_label || item.name)}
             style={styles.pantryChip}
           >
             <AppText>+ {item.user_label || item.name}</AppText>
@@ -94,7 +97,7 @@ const styles = StyleSheet.create({
   entryRow: { flexDirection: 'row', gap: tokens.spacing.small },
   input: {
     backgroundColor: tokens.colors.surface,
-    borderColor: tokens.colors.border,
+    borderColor: tokens.colors.controlBorder,
     borderRadius: tokens.radius.small,
     borderWidth: 1,
     color: tokens.colors.text,
@@ -117,7 +120,7 @@ const styles = StyleSheet.create({
   },
   pantryChip: {
     alignItems: 'center',
-    borderColor: tokens.colors.border,
+    borderColor: tokens.colors.controlBorder,
     borderRadius: tokens.radius.pill,
     borderWidth: 1,
     justifyContent: 'center',

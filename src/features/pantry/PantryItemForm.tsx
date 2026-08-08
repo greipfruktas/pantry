@@ -101,7 +101,7 @@ export function PantryItemForm({ initialValue, onCancel, onSubmit, saving = fals
 const styles = StyleSheet.create({
   card: {
     backgroundColor: tokens.colors.surface,
-    borderColor: tokens.colors.border,
+    borderColor: tokens.colors.controlBorder,
     borderRadius: tokens.radius.medium,
     borderWidth: 1,
     gap: tokens.spacing.small,
@@ -109,7 +109,7 @@ const styles = StyleSheet.create({
   },
   input: {
     backgroundColor: tokens.colors.surface,
-    borderColor: tokens.colors.border,
+    borderColor: tokens.colors.controlBorder,
     borderRadius: tokens.radius.small,
     borderWidth: 1,
     color: tokens.colors.text,

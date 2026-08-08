@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react-native';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import type { PantryItem } from '@/src/features/pantry/pantry-repository';
 import { CookScreen, type CookDraft } from './CookScreen';
 
 const pantry = vi.hoisted(() => ({
@@ -14,7 +15,7 @@ const pantry = vi.hoisted(() => ({
     unit: null,
     created_at: '2026-08-07T08:00:00.000Z',
     updated_at: '2026-08-07T08:00:00.000Z',
-  }],
+  }] as PantryItem[],
 }));
 
 vi.mock('@/src/features/pantry/use-pantry', () => ({
@@ -53,7 +54,8 @@ describe('CookScreen', () => {
   it('starts with one serving and optional additions off', () => {
     render(<CookScreen />);
     expect(screen.getByLabelText('Servings').props.value).toBe('1');
-    expect(screen.getByRole('switch', { name: 'Allow optional ingredients' }).props.value).toBe(false);
+    expect(screen.getByRole('switch', { name: 'Allow optional ingredients' }).props.accessibilityState)
+      .toEqual({ checked: false });
     expect(screen.queryByText('Take a photo')).toBeNull();
   });
 
@@ -65,7 +67,7 @@ describe('CookScreen', () => {
     fireEvent.press(screen.getByLabelText('Add Basil'));
     fireEvent.press(screen.getByLabelText('Use Tomato from pantry'));
     fireEvent.changeText(screen.getByLabelText('Servings'), '4');
-    fireEvent(screen.getByRole('switch', { name: 'Allow optional ingredients' }), 'valueChange', true);
+    fireEvent.press(screen.getByRole('switch', { name: 'Allow optional ingredients' }));
     fireEvent.press(screen.getByLabelText('Find recipes'));
 
     expect(onSubmit).toHaveBeenCalledWith({
@@ -86,5 +88,33 @@ describe('CookScreen', () => {
 
     expect(screen.queryByLabelText('Use Tomato from pantry')).toBeNull();
     expect(screen.getAllByText('tomato')).toHaveLength(1);
+  });
+
+  it('uses a pantry canonical name for draft identity while showing its user label', () => {
+    const onSubmit = vi.fn<(draft: CookDraft) => void>();
+    pantry.items = [{
+      id: 'pantry-coriander',
+      user_id: 'user-1',
+      name: 'Coriander',
+      normalized_name: 'coriander',
+      user_label: 'Cilantro',
+      quantity: null,
+      unit: null,
+      created_at: '2026-08-07T08:00:00.000Z',
+      updated_at: '2026-08-07T08:00:00.000Z',
+    }];
+    render(<CookScreen onSubmit={onSubmit} />);
+
+    fireEvent.press(screen.getByLabelText('Use Coriander from pantry'));
+    expect(screen.getByText('Cilantro')).toBeTruthy();
+    expect(screen.queryByLabelText('Use Coriander from pantry')).toBeNull();
+
+    fireEvent.changeText(screen.getByLabelText('Add ingredient'), ' coriander ');
+    fireEvent.press(screen.getByLabelText('Add coriander'));
+    fireEvent.press(screen.getByLabelText('Find recipes'));
+
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({
+      ingredients: [{ name: 'Coriander' }],
+    }));
   });
 });

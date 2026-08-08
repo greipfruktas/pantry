@@ -1,4 +1,4 @@
-import { Platform, StyleSheet, Switch, TextInput, View } from 'react-native';
+import { Pressable, StyleSheet, Switch, TextInput, View } from 'react-native';
 
 import { tokens } from '@/src/theme/tokens';
 import { AppText } from '@/src/ui/Text';
@@ -32,12 +32,23 @@ export function GenerationSettings({
       </View>
       <View style={styles.row}>
         <AppText>Allow optional ingredients</AppText>
-        <Switch
+        <Pressable
+          accessible
           accessibilityLabel="Allow optional ingredients"
-          accessibilityRole={Platform.OS === 'web' ? undefined : 'switch'}
-          onValueChange={onAllowOptionalChange}
-          value={allowOptional}
-        />
+          accessibilityRole="switch"
+          accessibilityState={{ checked: allowOptional }}
+          onPress={() => onAllowOptionalChange(!allowOptional)}
+          style={styles.switchTarget}
+        >
+          <View
+            accessibilityElementsHidden
+            aria-hidden
+            importantForAccessibility="no-hide-descendants"
+            style={styles.switchDecoration}
+          >
+            <Switch value={allowOptional} />
+          </View>
+        </Pressable>
       </View>
     </View>
   );
@@ -46,7 +57,7 @@ export function GenerationSettings({
 const styles = StyleSheet.create({
   section: {
     backgroundColor: tokens.colors.surface,
-    borderColor: tokens.colors.border,
+    borderColor: tokens.colors.controlBorder,
     borderRadius: tokens.radius.medium,
     borderWidth: 1,
     gap: tokens.spacing.medium,
@@ -54,7 +65,7 @@ const styles = StyleSheet.create({
   },
   row: { alignItems: 'center', flexDirection: 'row', justifyContent: 'space-between' },
   servings: {
-    borderColor: tokens.colors.border,
+    borderColor: tokens.colors.controlBorder,
     borderRadius: tokens.radius.small,
     borderWidth: 1,
     color: tokens.colors.text,
@@ -64,4 +75,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: tokens.spacing.medium,
     textAlign: 'center',
   },
+  switchTarget: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    minHeight: 44,
+    minWidth: 44,
+  },
+  switchDecoration: { pointerEvents: 'none' },
 });

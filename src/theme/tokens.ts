@@ -8,6 +8,7 @@ export const tokens = {
     primaryPressed: '#6F2E0D',
     onPrimary: '#FFFFFF',
     border: '#D9C9B8',
+    controlBorder: '#8A6A50',
     focus: '#FFFFFF',
     disabled: '#B7A99C',
   },
