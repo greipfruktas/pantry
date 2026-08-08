@@ -142,6 +142,8 @@ select results_eq(
   'the restriction RPC normalizes, deduplicates, and writes only the caller dietary set'
 );
 
+select tests.authenticate_as('owner');
+
 select results_eq(
   $$ select normalized_name from public.allergy_exclusions where user_id = tests.get_supabase_uid('owner') $$,
   $$ values ('sesame') $$,

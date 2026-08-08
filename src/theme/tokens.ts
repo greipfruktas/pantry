@@ -10,6 +10,7 @@ export const tokens = {
     border: '#D9C9B8',
     controlBorder: '#8A6A50',
     focus: '#FFFFFF',
+    focusOnLight: '#8A3B12',
     disabled: '#B7A99C',
   },
   radius: {

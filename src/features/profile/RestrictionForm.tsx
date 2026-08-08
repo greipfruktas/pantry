@@ -203,7 +203,7 @@ const styles = StyleSheet.create({
   },
   customRow: { flexDirection: 'row', gap: tokens.spacing.small },
   focused: {
-    borderColor: tokens.colors.focus,
+    borderColor: tokens.colors.focusOnLight,
     borderWidth: 3,
   },
   form: { gap: tokens.spacing.medium },
