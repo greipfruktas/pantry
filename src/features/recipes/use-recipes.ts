@@ -134,6 +134,9 @@ export function useRecipeMutations() {
     saveGeneratedRecipe: saveMutation.mutateAsync,
     saving: saveMutation.isPending,
     setFavorite: favoriteMutation.mutateAsync,
-    updateUserRecipe: updateMutation.mutateAsync,
+    updateUserRecipe: async (input: { recipe: UserRecipe; version: number }) => {
+      const updated = await updateMutation.mutateAsync(input);
+      return queryClient.getQueryData<UserRecipe>(keys.detail(updated.id)) ?? updated;
+    },
   };
 }

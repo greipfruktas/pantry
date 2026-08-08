@@ -103,12 +103,9 @@ describe('recipe query hooks', () => {
     vi.mocked(repository.setFavorite).mockResolvedValue(staleFavoriteResponse);
     const { result } = renderHook(() => useRecipeMutations(), { wrapper });
 
-    let favorite!: Promise<UserRecipe>;
-    act(() => {
-      favorite = result.current.setFavorite({ favorite: true, recipeId: cooked.id });
-    });
     await act(async () => {
-      await favorite;
+      await result.current.setFavorite({ favorite: true, recipeId: cooked.id });
+      await new Promise((resolve) => setTimeout(resolve, 0));
     });
 
     expect(queryClient.getQueryData(['recipes', 'user-1', 'detail', cooked.id])).toEqual({
@@ -127,18 +124,18 @@ describe('recipe query hooks', () => {
     vi.mocked(repository.updateUserRecipe).mockResolvedValue(edited);
     const { result } = renderHook(() => useRecipeMutations(), { wrapper });
 
-    let update!: Promise<UserRecipe>;
-    act(() => {
-      update = result.current.updateUserRecipe({ recipe: edited, version: 0 });
-    });
+    let resolved!: UserRecipe;
     await act(async () => {
-      await update;
+      resolved = await result.current.updateUserRecipe({ recipe: edited, version: 0 });
+      await new Promise((resolve) => setTimeout(resolve, 0));
     });
 
-    expect(queryClient.getQueryData(['recipes', 'user-1', 'detail', latest.id])).toEqual({
+    const reconciled = {
       ...edited,
       cookedAt: latest.cookedAt,
       isFavorite: true,
-    });
+    };
+    expect(queryClient.getQueryData(['recipes', 'user-1', 'detail', latest.id])).toEqual(reconciled);
+    expect(resolved).toEqual(reconciled);
   });
 });

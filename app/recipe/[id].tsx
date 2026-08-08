@@ -24,7 +24,7 @@ function GeneratedRecipeRoute({ recipeId }: { recipeId: string }) {
   );
 }
 
-function SavedRecipeRoute({ recipeId }: { recipeId: string }) {
+export function SavedRecipeRoute({ recipeId }: { recipeId: string }) {
   const query = useUserRecipe(recipeId);
   const mutations = useRecipeMutations();
 
@@ -35,7 +35,7 @@ function SavedRecipeRoute({ recipeId }: { recipeId: string }) {
       </Screen>
     );
   }
-  if (query.isError || !query.data) {
+  if (!query.data) {
     return (
       <Screen scrollable={false} style={styles.centered}>
         <AppText variant="label">Recipe unavailable</AppText>
@@ -48,7 +48,7 @@ function SavedRecipeRoute({ recipeId }: { recipeId: string }) {
       onFavoriteChange={(favorite) => mutations.setFavorite({ favorite, recipeId })}
       onMarkCooked={() => mutations.markCooked(recipeId)}
       onReload={async () => {
-        const latest = await query.refetch();
+        const latest = await query.refetch({ throwOnError: true });
         if (!latest.data) throw new Error('RECIPE_UNAVAILABLE');
         return latest.data;
       }}
