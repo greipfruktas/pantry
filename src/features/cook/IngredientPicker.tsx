@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, TextInput, View } from 'react-native';
 
 import type { IngredientInput } from '@/src/domain/ingredients';
@@ -31,12 +31,31 @@ export function IngredientPicker({ ingredients, onChange, pantryItems }: Ingredi
     item.normalized_name || normalizeIngredientName(item.name),
   ));
 
+  useEffect(() => {
+    setDisplayNames((current) => {
+      const retained = Object.entries(current).filter(([key]) => selectedNames.has(key));
+      if (retained.length === Object.keys(current).length) return current;
+      return Object.fromEntries(retained);
+    });
+  }, [ingredients]);
+
   function add(ingredient: IngredientInput, displayName = ingredient.name) {
     const key = normalizeIngredientName(ingredient.name);
     if (selectedNames.has(key)) return;
     onChange([...ingredients, ingredient]);
     setDisplayNames((current) => ({ ...current, [key]: displayName }));
     setInput('');
+  }
+
+  function remove(ingredient: IngredientInput) {
+    const key = normalizeIngredientName(ingredient.name);
+    setDisplayNames((current) => {
+      if (!(key in current)) return current;
+      const next = { ...current };
+      delete next[key];
+      return next;
+    });
+    onChange(ingredients.filter((candidate) => candidate !== ingredient));
   }
 
   return (
@@ -66,7 +85,7 @@ export function IngredientPicker({ ingredients, onChange, pantryItems }: Ingredi
             accessibilityLabel={`Remove ${ingredient.name}`}
             accessibilityRole="button"
             key={normalizeIngredientName(ingredient.name)}
-            onPress={() => onChange(ingredients.filter((candidate) => candidate !== ingredient))}
+            onPress={() => remove(ingredient)}
             style={styles.chip}
           >
             <AppText>{displayNames[normalizeIngredientName(ingredient.name)] || ingredient.name}</AppText>

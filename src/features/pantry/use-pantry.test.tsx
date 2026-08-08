@@ -49,6 +49,10 @@ describe('usePantry optimistic writes', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(pantryRepository.create).mockReset();
+    vi.mocked(pantryRepository.list).mockReset();
+    vi.mocked(pantryRepository.remove).mockReset();
+    vi.mocked(pantryRepository.update).mockReset();
     queryClient = new QueryClient({
       defaultOptions: {
         mutations: { retry: false },
@@ -128,5 +132,103 @@ describe('usePantry optimistic writes', () => {
       refresh.resolve([initial, createdB]);
       await Promise.all([first, second]);
     });
+  });
+
+  async function renderWithFailedRefresh(initial: PantryItem) {
+    vi.mocked(pantryRepository.list)
+      .mockResolvedValueOnce([initial])
+      .mockRejectedValueOnce(new Error('refresh failed'));
+    const hook = renderHook(() => usePantry(), { wrapper });
+    await waitFor(() => expect(hook.result.current.items).toEqual([initial]));
+    return hook;
+  }
+
+  it('restores the baseline when update A then update B fail in completion order', async () => {
+    const initial = item('00000000-0000-4000-8000-000000000001', 'Tomato');
+    const updateA = deferred<PantryItem>();
+    const updateB = deferred<PantryItem>();
+    vi.mocked(pantryRepository.update)
+      .mockReturnValueOnce(updateA.promise)
+      .mockReturnValueOnce(updateB.promise);
+    const { result } = await renderWithFailedRefresh(initial);
+
+    let first!: Promise<unknown>;
+    let second!: Promise<unknown>;
+    act(() => {
+      first = result.current.update(initial.id, { name: 'Roma tomato' }).catch((error) => error);
+      second = result.current.update(initial.id, { name: 'Cherry tomato' }).catch((error) => error);
+    });
+    await waitFor(() => expect(result.current.items[0]?.name).toBe('Cherry tomato'));
+
+    await act(async () => {
+      updateA.reject(new Error('A failed'));
+      await first;
+    });
+    expect(result.current.items[0]?.name).toBe('Cherry tomato');
+    await act(async () => {
+      updateB.reject(new Error('B failed'));
+      await second;
+    });
+
+    await waitFor(() => expect(result.current.items).toEqual([initial]));
+  });
+
+  it('restores the baseline when update B then update A fail in reverse completion order', async () => {
+    const initial = item('00000000-0000-4000-8000-000000000001', 'Tomato');
+    const updateA = deferred<PantryItem>();
+    const updateB = deferred<PantryItem>();
+    vi.mocked(pantryRepository.update)
+      .mockReturnValueOnce(updateA.promise)
+      .mockReturnValueOnce(updateB.promise);
+    const { result } = await renderWithFailedRefresh(initial);
+
+    let first!: Promise<unknown>;
+    let second!: Promise<unknown>;
+    act(() => {
+      first = result.current.update(initial.id, { name: 'Roma tomato' }).catch((error) => error);
+      second = result.current.update(initial.id, { name: 'Cherry tomato' }).catch((error) => error);
+    });
+    await waitFor(() => expect(result.current.items[0]?.name).toBe('Cherry tomato'));
+
+    await act(async () => {
+      updateB.reject(new Error('B failed'));
+      await second;
+    });
+    await waitFor(() => expect(result.current.items[0]?.name).toBe('Roma tomato'));
+    await act(async () => {
+      updateA.reject(new Error('A failed'));
+      await first;
+    });
+
+    await waitFor(() => expect(result.current.items).toEqual([initial]));
+  });
+
+  it('restores the baseline when an update and following remove both fail', async () => {
+    const initial = item('00000000-0000-4000-8000-000000000001', 'Tomato');
+    const update = deferred<PantryItem>();
+    const remove = deferred<void>();
+    vi.mocked(pantryRepository.update).mockReturnValue(update.promise);
+    vi.mocked(pantryRepository.remove).mockReturnValue(remove.promise);
+    const { result } = await renderWithFailedRefresh(initial);
+
+    let updatePromise!: Promise<unknown>;
+    let removePromise!: Promise<unknown>;
+    act(() => {
+      updatePromise = result.current.update(initial.id, { name: 'Roma tomato' }).catch((error) => error);
+      removePromise = result.current.remove(initial.id).catch((error) => error);
+    });
+    await waitFor(() => expect(result.current.items).toEqual([]));
+
+    await act(async () => {
+      update.reject(new Error('update failed'));
+      await updatePromise;
+    });
+    expect(result.current.items).toEqual([]);
+    await act(async () => {
+      remove.reject(new Error('remove failed'));
+      await removePromise;
+    });
+
+    await waitFor(() => expect(result.current.items).toEqual([initial]));
   });
 });

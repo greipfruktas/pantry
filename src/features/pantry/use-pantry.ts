@@ -10,7 +10,29 @@ import {
 
 export interface PantryListItem extends PantryItem {
   pendingCreate?: true;
-  pendingMutationId?: string;
+  optimisticState?: RowOptimisticState;
+  pendingRemove?: true;
+}
+
+type RowOperationStatus = 'pending' | 'succeeded' | 'failed';
+
+type RowOperation =
+  | {
+    id: string;
+    input: PantryItemInput;
+    serverItem?: PantryItem;
+    status: RowOperationStatus;
+    type: 'update';
+  }
+  | {
+    id: string;
+    status: RowOperationStatus;
+    type: 'remove';
+  };
+
+interface RowOptimisticState {
+  baseline: PantryItem;
+  operations: RowOperation[];
 }
 
 let optimisticSequence = 0;
@@ -41,8 +63,76 @@ function optimisticItem(
     created_at: now,
     updated_at: now,
     pendingCreate: true,
-    pendingMutationId: optimisticId,
   };
+}
+
+function persistedItem(item: PantryListItem): PantryItem {
+  const { optimisticState: _optimisticState, pendingCreate: _pendingCreate,
+    pendingRemove: _pendingRemove, ...persisted } = item;
+  return persisted;
+}
+
+function updatedItem(item: PantryItem, input: PantryItemInput): PantryItem {
+  return {
+    ...item,
+    name: input.name.trim(),
+    normalized_name: normalizeIngredientName(input.name),
+    quantity: input.quantity ?? null,
+    unit: input.unit?.trim() || null,
+  };
+}
+
+function deriveOptimisticItem(state: RowOptimisticState): PantryListItem | null {
+  let item: PantryItem | null = state.baseline;
+
+  for (const operation of state.operations) {
+    if (operation.status === 'failed') continue;
+    if (operation.type === 'remove') {
+      item = null;
+    } else if (operation.status === 'succeeded' && operation.serverItem) {
+      item = operation.serverItem;
+    } else if (item) {
+      item = updatedItem(item, operation.input);
+    }
+  }
+
+  const hasPendingOperation = state.operations.some(({ status }) => status === 'pending');
+  if (!hasPendingOperation) return item;
+
+  return {
+    ...(item ?? state.baseline),
+    optimisticState: state,
+    ...(item ? {} : { pendingRemove: true as const }),
+  };
+}
+
+function appendOperation(item: PantryListItem, operation: RowOperation): PantryListItem {
+  const state: RowOptimisticState = {
+    baseline: item.optimisticState?.baseline ?? persistedItem(item),
+    operations: [...(item.optimisticState?.operations ?? []), operation],
+  };
+  return deriveOptimisticItem(state) ?? item;
+}
+
+function settleOperation(
+  item: PantryListItem,
+  operationId: string,
+  status: Exclude<RowOperationStatus, 'pending'>,
+  serverItem?: PantryItem,
+): PantryListItem | null {
+  if (!item.optimisticState) return item;
+  const state: RowOptimisticState = {
+    ...item.optimisticState,
+    operations: item.optimisticState.operations.map((operation) =>
+      operation.id === operationId
+        ? {
+          ...operation,
+          status,
+          ...(operation.type === 'update' && serverItem ? { serverItem } : {}),
+        }
+        : operation),
+  };
+  return deriveOptimisticItem(state);
 }
 
 export function usePantry() {
@@ -92,36 +182,34 @@ export function usePantry() {
     onMutate: async ({ id, input }) => {
       await queryClient.cancelQueries({ queryKey });
       const mutationId = nextOptimisticId('pending-update');
-      const previousItem = queryClient.getQueryData<PantryListItem[]>(queryKey)
-        ?.find((item) => item.id === id);
       queryClient.setQueryData<PantryListItem[]>(queryKey, (current = []) =>
         current.map((item) => item.id === id
-          ? {
-          ...item,
-          name: input.name.trim(),
-          normalized_name: normalizeIngredientName(input.name),
-          quantity: input.quantity ?? null,
-          unit: input.unit?.trim() || null,
-          pendingMutationId: mutationId,
-        } : item));
-      return { mutationId, previousItem };
+          ? appendOperation(item, {
+            id: mutationId,
+            input,
+            status: 'pending',
+            type: 'update',
+          })
+          : item));
+      return { mutationId };
     },
     onError: (_error, variables, context) => {
-      if (!context?.previousItem) return;
-      const { mutationId, previousItem } = context;
+      if (!context) return;
       queryClient.setQueryData<PantryListItem[]>(queryKey, (current = []) =>
-        current.map((item) => item.id === variables.id
-          && item.pendingMutationId === mutationId
-          ? previousItem
-          : item));
+        current.flatMap((item) => {
+          if (item.id !== variables.id) return [item];
+          const settled = settleOperation(item, context.mutationId, 'failed');
+          return settled ? [settled] : [];
+        }));
     },
     onSuccess: (updated, variables, context) => {
       if (!context) return;
       queryClient.setQueryData<PantryListItem[]>(queryKey, (current = []) =>
-        current.map((item) => item.id === variables.id
-          && item.pendingMutationId === context.mutationId
-          ? updated
-          : item));
+        current.flatMap((item) => {
+          if (item.id !== variables.id) return [item];
+          const settled = settleOperation(item, context.mutationId, 'succeeded', updated);
+          return settled ? [settled] : [];
+        }));
     },
     onSettled: () => {
       if (queryClient.isMutating({ mutationKey }) === 1) {
@@ -135,22 +223,34 @@ export function usePantry() {
     mutationFn: (id: string) => pantryRepository.remove(userId, id),
     onMutate: async (id) => {
       await queryClient.cancelQueries({ queryKey });
-      const current = queryClient.getQueryData<PantryListItem[]>(queryKey) ?? [];
-      const removedIndex = current.findIndex((item) => item.id === id);
-      const removedItem = removedIndex >= 0 ? current[removedIndex] : undefined;
-      queryClient.setQueryData<PantryListItem[]>(queryKey,
-        current.filter((item) => item.id !== id));
-      return { removedIndex, removedItem };
+      const mutationId = nextOptimisticId('pending-remove');
+      queryClient.setQueryData<PantryListItem[]>(queryKey, (current = []) =>
+        current.map((item) => item.id === id
+          ? appendOperation(item, {
+            id: mutationId,
+            status: 'pending',
+            type: 'remove',
+          })
+          : item));
+      return { mutationId };
     },
-    onError: (_error, _id, context) => {
-      if (!context?.removedItem) return;
-      const removedItem = context.removedItem;
-      queryClient.setQueryData<PantryListItem[]>(queryKey, (current = []) => {
-        if (current.some((item) => item.id === removedItem.id)) return current;
-        const restored = [...current];
-        restored.splice(Math.min(context.removedIndex, restored.length), 0, removedItem);
-        return restored;
-      });
+    onError: (_error, id, context) => {
+      if (!context) return;
+      queryClient.setQueryData<PantryListItem[]>(queryKey, (current = []) =>
+        current.flatMap((item) => {
+          if (item.id !== id) return [item];
+          const settled = settleOperation(item, context.mutationId, 'failed');
+          return settled ? [settled] : [];
+        }));
+    },
+    onSuccess: (_result, id, context) => {
+      if (!context) return;
+      queryClient.setQueryData<PantryListItem[]>(queryKey, (current = []) =>
+        current.flatMap((item) => {
+          if (item.id !== id) return [item];
+          const settled = settleOperation(item, context.mutationId, 'succeeded');
+          return settled ? [settled] : [];
+        }));
     },
     onSettled: () => {
       if (queryClient.isMutating({ mutationKey }) === 1) {
@@ -160,7 +260,7 @@ export function usePantry() {
   });
 
   return {
-    items: query.data ?? [],
+    items: (query.data ?? []).filter((item) => item.pendingRemove !== true),
     loading: query.isLoading,
     error: query.error ?? createMutation.error ?? updateMutation.error ?? removeMutation.error,
     create: createMutation.mutateAsync,
