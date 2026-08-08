@@ -110,6 +110,8 @@ interface ProfileRestrictionsResult {
   dietary_preferences: string[];
 }
 
+type RecipeRpcResult = Json;
+
 export interface Database {
   public: {
     Tables: {
@@ -131,6 +133,34 @@ export interface Database {
       save_profile_restrictions: {
         Args: { allergens: string[]; dietary_preferences: string[] };
         Returns: ProfileRestrictionsResult;
+      };
+      get_user_recipe: {
+        Args: { recipe_id: string };
+        Returns: RecipeRpcResult;
+      };
+      list_favorite_recipes: {
+        Args: Record<never, never>;
+        Returns: RecipeRpcResult;
+      };
+      list_recipe_history: {
+        Args: Record<never, never>;
+        Returns: RecipeRpcResult;
+      };
+      mark_recipe_cooked: {
+        Args: { recipe_id: string };
+        Returns: RecipeRpcResult;
+      };
+      save_generated_recipe: {
+        Args: { generated_recipe_id: string };
+        Returns: RecipeRpcResult;
+      };
+      set_recipe_favorite: {
+        Args: { favorite: boolean; recipe_id: string };
+        Returns: RecipeRpcResult;
+      };
+      update_user_recipe: {
+        Args: { expected_version: number; recipe: Json };
+        Returns: RecipeRpcResult;
       };
     };
     Enums: Record<never, never>;

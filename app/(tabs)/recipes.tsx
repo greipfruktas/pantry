@@ -1,11 +1,5 @@
-import { Screen } from '@/src/ui/Screen';
-import { AppText } from '@/src/ui/Text';
+import { RecipeListScreen } from '@/src/features/recipes/RecipeListScreen';
 
 export default function RecipesRoute() {
-  return (
-    <Screen>
-      <AppText variant="title">Recipes</AppText>
-      <AppText color="muted">Your saved recipes will live here.</AppText>
-    </Screen>
-  );
+  return <RecipeListScreen />;
 }

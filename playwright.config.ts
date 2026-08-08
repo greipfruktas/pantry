@@ -1,5 +1,7 @@
 import { defineConfig, devices } from '@playwright/test';
 
+const chromiumExecutable = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH;
+
 export default defineConfig({
   testDir: './tests/e2e',
   fullyParallel: true,
@@ -24,6 +26,7 @@ export default defineConfig({
       name: 'mobile-web',
       use: {
         browserName: 'chromium',
+        ...(chromiumExecutable ? { launchOptions: { executablePath: chromiumExecutable } } : {}),
         deviceScaleFactor: 3,
         hasTouch: true,
         isMobile: true,
@@ -32,7 +35,10 @@ export default defineConfig({
     },
     {
       name: 'desktop-web',
-      use: { ...devices['Desktop Chrome'] },
+      use: {
+        ...devices['Desktop Chrome'],
+        ...(chromiumExecutable ? { launchOptions: { executablePath: chromiumExecutable } } : {}),
+      },
     },
   ],
 });

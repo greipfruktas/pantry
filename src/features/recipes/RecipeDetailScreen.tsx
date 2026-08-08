@@ -6,6 +6,7 @@ import type { NutritionResult } from '@/src/domain/nutrition';
 import { scaleDecimal } from '@/src/domain/nutrition';
 import { scaleRecipe, type GeneratedRecipe } from '@/src/domain/recipes';
 import { tokens } from '@/src/theme/tokens';
+import { AppButton } from '@/src/ui/Button';
 import { Screen } from '@/src/ui/Screen';
 import { AppText } from '@/src/ui/Text';
 import {
@@ -19,6 +20,7 @@ export interface RecipeDetailScreenProps {
   calculateNutrition?: (ingredients: IngredientInput[], servings: number) => Promise<NutritionResult>;
   debounceMs?: number;
   loadRecipe?: (recipeId: string) => Promise<GeneratedRecipe>;
+  onSaveGenerated?: () => Promise<void>;
   recipeId: string;
 }
 
@@ -115,6 +117,7 @@ export function RecipeDetailScreen({
   calculateNutrition = defaultCalculateNutrition,
   debounceMs = 300,
   loadRecipe = defaultLoadRecipe,
+  onSaveGenerated,
   recipeId,
 }: RecipeDetailScreenProps) {
   const [recipe, setRecipe] = useState<GeneratedRecipe | null>(null);
@@ -123,6 +126,8 @@ export function RecipeDetailScreen({
   const [loadError, setLoadError] = useState(false);
   const [calculationError, setCalculationError] = useState(false);
   const [calculationPending, setCalculationPending] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState(false);
   const [confirmationRevision, setConfirmationRevision] = useState(0);
   const latestCalculation = useRef(0);
 
@@ -307,6 +312,19 @@ export function RecipeDetailScreen({
     setConfirmationRevision((revision) => revision + 1);
   }
 
+  async function saveGenerated() {
+    if (!onSaveGenerated) return;
+    setSaving(true);
+    setSaveError(false);
+    try {
+      await onSaveGenerated();
+    } catch {
+      setSaveError(true);
+    } finally {
+      setSaving(false);
+    }
+  }
+
   if (loading) {
     return (
       <Screen scrollable={false} style={styles.centered}>
@@ -332,6 +350,15 @@ export function RecipeDetailScreen({
         <AppText variant="title">{recipe.title}</AppText>
         <AppText color="muted">Estimated time: about {recipe.steps.length * 10} min</AppText>
       </View>
+
+      {onSaveGenerated ? (
+        <AppButton accessibilityLabel="Save recipe" loading={saving} onPress={() => void saveGenerated()}>
+          Save recipe
+        </AppButton>
+      ) : null}
+      {saveError ? (
+        <AppText accessibilityRole="alert">We couldn’t save this recipe. Try again.</AppText>
+      ) : null}
 
       <ServingControl onChange={changeServings} servings={recipe.servings} />
       <IngredientConfirmationList

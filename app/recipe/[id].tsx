@@ -1,10 +1,71 @@
-import { useLocalSearchParams } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
+import { ActivityIndicator, StyleSheet } from 'react-native';
 
 import { RecipeDetailScreen } from '@/src/features/recipes/RecipeDetailScreen';
+import { RecipeEditor } from '@/src/features/recipes/RecipeEditor';
+import { useRecipeMutations, useUserRecipe } from '@/src/features/recipes/use-recipes';
+import { tokens } from '@/src/theme/tokens';
+import { Screen } from '@/src/ui/Screen';
+import { AppText } from '@/src/ui/Text';
+
+function GeneratedRecipeRoute({ recipeId }: { recipeId: string }) {
+  const mutations = useRecipeMutations();
+  return (
+    <RecipeDetailScreen
+      onSaveGenerated={async () => {
+        const recipe = await mutations.saveGeneratedRecipe(recipeId);
+        router.replace({
+          pathname: '/recipe/[id]',
+          params: { id: recipe.id, saved: '1' },
+        });
+      }}
+      recipeId={recipeId}
+    />
+  );
+}
+
+function SavedRecipeRoute({ recipeId }: { recipeId: string }) {
+  const query = useUserRecipe(recipeId);
+  const mutations = useRecipeMutations();
+
+  if (query.isLoading) {
+    return (
+      <Screen scrollable={false} style={styles.centered}>
+        <ActivityIndicator accessibilityLabel="Loading saved recipe" color={tokens.colors.primary} size="large" />
+      </Screen>
+    );
+  }
+  if (query.isError || !query.data) {
+    return (
+      <Screen scrollable={false} style={styles.centered}>
+        <AppText variant="label">Recipe unavailable</AppText>
+      </Screen>
+    );
+  }
+
+  return (
+    <RecipeEditor
+      onFavoriteChange={(favorite) => mutations.setFavorite({ favorite, recipeId })}
+      onMarkCooked={() => mutations.markCooked(recipeId)}
+      onSave={(recipe, version) => mutations.updateUserRecipe({ recipe, version })}
+      recipe={query.data}
+    />
+  );
+}
 
 export default function RecipeDetailRoute() {
-  const { id } = useLocalSearchParams<{ id?: string | string[] }>();
+  const { id, saved } = useLocalSearchParams<{
+    id?: string | string[];
+    saved?: string | string[];
+  }>();
   const recipeId = Array.isArray(id) ? id[0] ?? '' : id ?? '';
+  const savedRecipe = (Array.isArray(saved) ? saved[0] : saved) === '1';
 
-  return <RecipeDetailScreen recipeId={recipeId} />;
+  return savedRecipe
+    ? <SavedRecipeRoute recipeId={recipeId} />
+    : <GeneratedRecipeRoute recipeId={recipeId} />;
 }
+
+const styles = StyleSheet.create({
+  centered: { alignItems: 'center', justifyContent: 'center' },
+});

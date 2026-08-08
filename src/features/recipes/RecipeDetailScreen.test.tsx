@@ -47,6 +47,22 @@ function deferred<T>() {
 }
 
 describe('RecipeDetailScreen', () => {
+  it('offers an authenticated personal snapshot action for the persisted generated recipe', async () => {
+    const onSaveGenerated = vi.fn().mockResolvedValue(undefined);
+    render(
+      <RecipeDetailScreen
+        calculateNutrition={vi.fn()}
+        loadRecipe={async () => estimatedRecipe()}
+        onSaveGenerated={onSaveGenerated}
+        recipeId="11111111-1111-4111-8111-111111111111"
+      />,
+    );
+
+    await screen.findByText('Soft eggs');
+    fireEvent.press(screen.getByLabelText('Save recipe'));
+    await waitFor(() => expect(onSaveGenerated).toHaveBeenCalledTimes(1));
+  });
+
   it('loads a persisted recipe ID and renders ordered guidance with exact serving scaling', async () => {
     const loadRecipe = vi.fn().mockResolvedValue(estimatedRecipe());
     render(

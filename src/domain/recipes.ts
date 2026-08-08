@@ -15,10 +15,11 @@ export const GeneratedRecipeSchema = z.object({
 export type GeneratedRecipe = z.infer<typeof GeneratedRecipeSchema>;
 
 export const UserRecipeSchema = GeneratedRecipeSchema.extend({
-  sourceGeneratedRecipeId: z.string().min(1),
+  sourceGeneratedRecipeId: z.string().min(1).nullable(),
   version: z.number().int().nonnegative(),
-  cookedAt: z.string().datetime().nullable(),
+  cookedAt: z.string().datetime({ offset: true }).nullable(),
   isFavorite: z.boolean(),
+  notes: z.string().nullable(),
 }).strict();
 
 export type UserRecipe = z.infer<typeof UserRecipeSchema>;
