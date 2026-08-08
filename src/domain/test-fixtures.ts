@@ -1,6 +1,6 @@
-import type { IngredientInput } from './ingredients';
-import type { GenerationRequest } from './generation';
-import type { GeneratedRecipe } from './recipes';
+import type { IngredientInput } from './ingredients.ts';
+import type { GenerationRequest } from './generation.ts';
+import type { GeneratedRecipe } from './recipes.ts';
 
 type RecipeIngredientFixture = string | Partial<IngredientInput>;
 

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { normalizeIngredientName } from './ingredients';
+import { normalizeIngredientName } from './ingredients.ts';
 
 export const UserProfileSchema = z.object({
   id: z.string().min(1),

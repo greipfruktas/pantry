@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
-import { IngredientInputSchema } from './ingredients';
-import { NutritionResultSchema, scaleDecimal, type NutritionResult, type NutrientTotals } from './nutrition';
+import { IngredientInputSchema } from './ingredients.ts';
+import { NutritionResultSchema, scaleDecimal, type NutritionResult, type NutrientTotals } from './nutrition.ts';
 
 export const GeneratedRecipeSchema = z.object({
   id: z.string().min(1),

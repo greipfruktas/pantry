@@ -1,8 +1,8 @@
 import { z } from 'zod';
 
-import { isImplicitWater, normalizeIngredientName } from './ingredients';
-import { normalizedAllergens } from './profile';
-import { GeneratedRecipeSchema, type GeneratedRecipe } from './recipes';
+import { isImplicitWater, normalizeIngredientName } from './ingredients.ts';
+import { normalizedAllergens } from './profile.ts';
+import { GeneratedRecipeSchema, type GeneratedRecipe } from './recipes.ts';
 
 export const GenerationRequestSchema = z.object({
   available: z.array(z.string().trim().min(1)),
