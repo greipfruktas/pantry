@@ -212,6 +212,52 @@ describe('uploadAndRecognizePhoto', () => {
     expect(client.remove).toHaveBeenCalledTimes(1);
   });
 
+  it('cancels a stalled streaming Functions error body and removes the uploaded object', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(
+      new Uint8Array([0xff, 0xd8, 0xff, 0xd9]),
+      { status: 200 },
+    )));
+    let bodyCancelled = false;
+    const context = new Response(new ReadableStream({
+      cancel() {
+        bodyCancelled = true;
+      },
+    }), { status: 503 });
+    client.invoke.mockResolvedValueOnce({
+      data: null,
+      error: { context },
+    });
+
+    const recognition = uploadAndRecognizePhoto(
+      { mimeType: 'image/jpeg', uri: 'file://resized.jpg' },
+      { timeoutMs: 25 },
+    );
+    await expect(recognition).rejects.toMatchObject({ code: 'PROVIDER_UNAVAILABLE' });
+    expect(bodyCancelled).toBe(true);
+    const [path] = client.upload.mock.calls[0];
+    expect(client.remove).toHaveBeenCalledWith([path]);
+  });
+
+  it('bounds stalled context.json work when a Functions response has no stream', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(
+      new Uint8Array([0xff, 0xd8, 0xff, 0xd9]),
+      { status: 200 },
+    )));
+    const context = new Response(null, { status: 503 });
+    const parseBody = vi.spyOn(context, 'json').mockReturnValue(new Promise(() => undefined));
+    client.invoke.mockResolvedValueOnce({ data: null, error: { context } });
+
+    const recognition = uploadAndRecognizePhoto(
+      { mimeType: 'image/jpeg', uri: 'file://resized.jpg' },
+      { timeoutMs: 25 },
+    );
+
+    await expect(recognition).rejects.toMatchObject({ code: 'PROVIDER_UNAVAILABLE' });
+    expect(parseBody).toHaveBeenCalledTimes(1);
+    const [path] = client.upload.mock.calls[0];
+    expect(client.remove).toHaveBeenCalledWith([path]);
+  });
+
   it('aborts an in-flight attempt and removes its uploaded object', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(
       new Uint8Array([0xff, 0xd8, 0xff, 0xd9]),

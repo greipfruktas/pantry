@@ -64,35 +64,62 @@ function jpegDimensions(bytes: Uint8Array): DecodedImageDimensions {
   if (
     bytes.byteLength < 4 ||
     bytes[0] !== 0xff ||
-    bytes[1] !== 0xd8 ||
-    bytes.at(-2) !== 0xff ||
-    bytes.at(-1) !== 0xd9
+    bytes[1] !== 0xd8
   ) {
     fail();
   }
 
   let offset = 2;
-  while (offset < bytes.byteLength - 2) {
+  let dimensions: DecodedImageDimensions | undefined;
+  let entropyEncoded = false;
+  while (offset < bytes.byteLength) {
+    if (entropyEncoded) {
+      let foundMarker = false;
+      while (offset < bytes.byteLength) {
+        if (bytes[offset] !== 0xff) {
+          offset += 1;
+          continue;
+        }
+        const markerOffset = offset;
+        while (offset < bytes.byteLength && bytes[offset] === 0xff) offset += 1;
+        if (offset >= bytes.byteLength) fail();
+        const marker = bytes[offset];
+        if (marker === 0x00 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) {
+          offset += 1;
+          continue;
+        }
+        offset = markerOffset;
+        foundMarker = true;
+        break;
+      }
+      if (!foundMarker) fail();
+      entropyEncoded = false;
+    }
+
     if (bytes[offset] !== 0xff) fail();
-    while (bytes[offset] === 0xff) offset += 1;
+    while (offset < bytes.byteLength && bytes[offset] === 0xff) offset += 1;
     if (offset >= bytes.byteLength) fail();
     const marker = bytes[offset];
     offset += 1;
     if (marker === 0x00) fail();
-    if (marker === 0xd9) break;
+    if (marker === 0xd9) {
+      if (!dimensions || offset !== bytes.byteLength) fail();
+      return dimensions;
+    }
+    if (marker === 0xd8) fail();
     if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) continue;
-    if (marker === 0xda) break;
 
     const segmentLength = readUint16(bytes, offset);
     if (segmentLength < 2 || offset + segmentLength > bytes.byteLength) fail();
     if (JPEG_SOF_MARKERS.has(marker)) {
-      if (segmentLength < 8) fail();
-      return validateDimensions(
+      if (segmentLength < 8 || dimensions) fail();
+      dimensions = validateDimensions(
         readUint16(bytes, offset + 5),
         readUint16(bytes, offset + 3),
       );
     }
     offset += segmentLength;
+    if (marker === 0xda) entropyEncoded = true;
   }
   return fail();
 }

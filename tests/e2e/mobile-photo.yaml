@@ -23,16 +23,14 @@ appId: ${APP_ID}
     text: "Use Photo|Use photo|OK|Done"
     optional: true
 - assertVisible: "Check the photo results"
-- tapOn: "Add another ingredient"
-- inputText: "Tomato"
-- tapOn: "Add Tomato to recognized ingredients"
-- tapOn: "Add another ingredient"
-- inputText: "Basil"
-- tapOn: "Add Basil to recognized ingredients"
+- assertVisible: "Tomato"
+- assertVisible: "96% confidence"
+- assertVisible: "Basil"
+- assertVisible: "91% confidence"
 - assertVisible:
     text: "Find recipes"
     enabled: false
-- tapOn: "Use .* ingredients"
+- tapOn: "Use 2 ingredients"
 - assertNotVisible: "Check the photo results"
 - assertVisible: "Remove Tomato"
 - assertVisible: "Remove Basil"

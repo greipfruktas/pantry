@@ -17,6 +17,8 @@ set +a
 
 required_environment=(
   APP_ID
+  E2E_ANDROID_DEVICE
+  E2E_APP_SUPABASE_URL_ANDROID
   E2E_EMAIL
   E2E_PASSWORD
   E2E_FIXTURE_PROVIDER_KEY
@@ -36,25 +38,26 @@ if [[ "$E2E_PLATFORM" != "android" ]]; then
   exit 1
 fi
 
-required_commands=(curl docker maestro node npm npx)
-if [[ "${1:-}" == "--check" ]]; then
-  check_status=0
-  for command_name in "${required_commands[@]}"; do
-    if ! command -v "$command_name" >/dev/null 2>&1; then
-      echo "Missing native photo E2E prerequisite: $command_name" >&2
-      check_status=1
-    fi
-  done
-  bash -n "$0"
-  exit "$check_status"
-fi
-
+required_commands=(adb curl docker maestro node npm npx)
+check_status=0
 for command_name in "${required_commands[@]}"; do
   if ! command -v "$command_name" >/dev/null 2>&1; then
     echo "Missing native photo E2E prerequisite: $command_name" >&2
-    exit 1
+    check_status=1
   fi
 done
+bash -n "$0"
+if [[ "$check_status" -ne 0 ]]; then
+  exit "$check_status"
+fi
+
+npx deno run \
+  --allow-env=APP_ID,E2E_ANDROID_DEVICE,E2E_APP_SUPABASE_URL_ANDROID,E2E_EMAIL,E2E_PLATFORM,E2E_PROVIDER_EDGE_URL,E2E_PROVIDER_PORT \
+  --allow-run=adb tests/e2e/native-photo/preflight.ts
+if [[ "${1:-}" == "--check" ]]; then
+  exit 0
+fi
+
 if ! docker info >/dev/null 2>&1; then
   echo "Docker is required and must be running for the local Supabase stack." >&2
   exit 1
@@ -143,9 +146,10 @@ E2E_PASSWORD="$E2E_PASSWORD" \
   npx deno run --allow-env=E2E_SUPABASE_URL,E2E_SERVICE_ROLE_KEY,E2E_EMAIL,E2E_PASSWORD \
   --allow-net tests/e2e/native-photo/provision-account.ts
 
-E2E_APP_SUPABASE_URL="${E2E_APP_SUPABASE_URL_ANDROID:-http://10.0.2.2:54321}"
+E2E_APP_SUPABASE_URL="$E2E_APP_SUPABASE_URL_ANDROID"
 
 CI=1 \
+E2E_NATIVE_PHOTO_BUILD=1 \
 EXPO_PUBLIC_SUPABASE_URL="$E2E_APP_SUPABASE_URL" \
 EXPO_PUBLIC_SUPABASE_ANON_KEY="$ANON_KEY" \
   npx expo start --dev-client --port "$E2E_METRO_PORT" \
@@ -153,9 +157,11 @@ EXPO_PUBLIC_SUPABASE_ANON_KEY="$ANON_KEY" \
 E2E_METRO_PID=$!
 wait_for_url "http://127.0.0.1:$E2E_METRO_PORT" "Expo development server"
 
+E2E_NATIVE_PHOTO_BUILD=1 \
 EXPO_PUBLIC_SUPABASE_URL="$E2E_APP_SUPABASE_URL" \
 EXPO_PUBLIC_SUPABASE_ANON_KEY="$ANON_KEY" \
-  npx expo "run:${E2E_PLATFORM}" --no-bundler --port "$E2E_METRO_PORT"
+  npx expo "run:${E2E_PLATFORM}" --device "$E2E_ANDROID_DEVICE" --app-id "$APP_ID" \
+  --no-bundler --port "$E2E_METRO_PORT"
 
 APP_ID="$APP_ID" E2E_EMAIL="$E2E_EMAIL" E2E_PASSWORD="$E2E_PASSWORD" \
-  maestro test tests/e2e/mobile-photo.yaml
+  maestro --device "$E2E_ANDROID_DEVICE" test tests/e2e/mobile-photo.yaml

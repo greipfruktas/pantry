@@ -11,12 +11,14 @@ import {
   PhotoConfirmationScreen,
   type PhotoCandidate,
 } from './PhotoConfirmationScreen';
+import { photoStageTimeout, runPhotoAttemptStage } from './photo-attempt';
 import { uploadAndRecognizePhoto } from './photo-api';
 
 const MAX_IMAGE_WIDTH = 1_600;
 
 export interface PhotoInputProps {
   onConfirmed: (items: IngredientInput[]) => void;
+  stageTimeoutMs?: number;
 }
 
 interface PhotoAttempt {
@@ -24,13 +26,14 @@ interface PhotoAttempt {
   id: number;
 }
 
-export function PhotoInput({ onConfirmed }: PhotoInputProps) {
+export function PhotoInput({ onConfirmed, stageTimeoutMs }: PhotoInputProps) {
   const [candidates, setCandidates] = useState<PhotoCandidate[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [working, setWorking] = useState(false);
   const activeAttempt = useRef<PhotoAttempt | null>(null);
   const mounted = useRef(true);
   const nextAttemptId = useRef(0);
+  const timeoutMs = photoStageTimeout(stageTimeoutMs);
 
   useEffect(() => {
     mounted.current = true;
@@ -67,19 +70,27 @@ export function PhotoInput({ onConfirmed }: PhotoInputProps) {
     setError(null);
     setWorking(true);
     try {
-      const permission = await ImagePicker.requestCameraPermissionsAsync();
+      const permission = await runPhotoAttemptStage(
+        () => ImagePicker.requestCameraPermissionsAsync(),
+        attempt.controller.signal,
+        timeoutMs,
+      );
       if (!isCurrent(attempt)) return;
       if (!permission.granted) {
         setError('Camera access is off. You can still type ingredients above.');
         return;
       }
 
-      const result = await ImagePicker.launchCameraAsync({
-        allowsEditing: false,
-        exif: false,
-        mediaTypes: ['images'],
-        quality: 1,
-      });
+      const result = await runPhotoAttemptStage(
+        () => ImagePicker.launchCameraAsync({
+          allowsEditing: false,
+          exif: false,
+          mediaTypes: ['images'],
+          quality: 1,
+        }),
+        attempt.controller.signal,
+        timeoutMs,
+      );
       if (!isCurrent(attempt)) return;
       if (result.canceled) return;
 
@@ -89,10 +100,14 @@ export function PhotoInput({ onConfirmed }: PhotoInputProps) {
         return;
       }
 
-      const prepared = await manipulateAsync(
-        asset.uri,
-        [{ resize: { width: Math.min(asset.width, MAX_IMAGE_WIDTH) } }],
-        { compress: 0.72, format: SaveFormat.JPEG },
+      const prepared = await runPhotoAttemptStage(
+        () => manipulateAsync(
+          asset.uri,
+          [{ resize: { width: Math.min(asset.width, MAX_IMAGE_WIDTH) } }],
+          { compress: 0.72, format: SaveFormat.JPEG },
+        ),
+        attempt.controller.signal,
+        timeoutMs,
       );
       if (!isCurrent(attempt)) return;
       const recognition = await uploadAndRecognizePhoto({

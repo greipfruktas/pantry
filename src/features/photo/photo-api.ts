@@ -2,9 +2,14 @@ import { z } from 'zod';
 
 import { supabase } from '@/src/lib/supabase';
 import type { PhotoCandidate } from './PhotoConfirmationScreen';
+import {
+  PhotoAttemptStoppedError,
+  photoStageTimeout,
+  runPhotoAttemptStage,
+} from './photo-attempt';
 
 const MAX_PHOTO_BYTES = 4_194_304;
-const DEFAULT_STAGE_TIMEOUT_MS = 15_000;
+const MAX_ERROR_PAYLOAD_BYTES = 65_536;
 const ALLOWED_MIME_TYPES = new Set(['image/jpeg', 'image/png']);
 
 const RecognitionResponseSchema = z.object({
@@ -51,44 +56,6 @@ export class PhotoRecognitionApiError extends Error {
   }
 }
 
-class PhotoAttemptStoppedError extends Error {
-  constructor() {
-    super('PHOTO_ATTEMPT_STOPPED');
-    this.name = 'PhotoAttemptStoppedError';
-  }
-}
-
-function stageTimeout(value: number | undefined): number {
-  return typeof value === 'number' && Number.isFinite(value) && value > 0
-    ? value
-    : DEFAULT_STAGE_TIMEOUT_MS;
-}
-
-async function runBounded<T>(
-  operation: (signal: AbortSignal) => Promise<T>,
-  attemptSignal: AbortSignal,
-  timeoutMs: number,
-): Promise<T> {
-  if (attemptSignal.aborted) throw new PhotoAttemptStoppedError();
-  const controller = new AbortController();
-  const stop = () => controller.abort();
-  attemptSignal.addEventListener('abort', stop, { once: true });
-  const deadline = setTimeout(stop, timeoutMs);
-  try {
-    return await new Promise<T>((resolve, reject) => {
-      const stopped = () => reject(new PhotoAttemptStoppedError());
-      controller.signal.addEventListener('abort', stopped, { once: true });
-      Promise.resolve()
-        .then(() => operation(controller.signal))
-        .then(resolve, reject)
-        .finally(() => controller.signal.removeEventListener('abort', stopped));
-    });
-  } finally {
-    clearTimeout(deadline);
-    attemptSignal.removeEventListener('abort', stop);
-  }
-}
-
 function uniqueFileName(): string {
   const randomUuid = globalThis.crypto?.randomUUID?.();
   if (randomUuid) return randomUuid;
@@ -99,12 +66,49 @@ function extensionFor(mimeType: string): 'jpg' | 'png' {
   return mimeType === 'image/png' ? 'png' : 'jpg';
 }
 
-async function errorPayload(error: unknown, data: unknown): Promise<unknown> {
+async function parseResponseJson(context: Response, signal: AbortSignal): Promise<unknown> {
+  if (!context.body) return await context.json();
+  const reader = context.body.getReader();
+  const cancel = () => void reader.cancel().catch(() => undefined);
+  const decoder = new TextDecoder();
+  let bytesRead = 0;
+  let body = '';
+  signal.addEventListener('abort', cancel, { once: true });
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (signal.aborted) throw new PhotoAttemptStoppedError();
+      if (done) break;
+      bytesRead += value.byteLength;
+      if (bytesRead > MAX_ERROR_PAYLOAD_BYTES) {
+        cancel();
+        throw new Error('FUNCTION_ERROR_BODY_TOO_LARGE');
+      }
+      body += decoder.decode(value, { stream: true });
+    }
+    body += decoder.decode();
+    return JSON.parse(body);
+  } finally {
+    signal.removeEventListener('abort', cancel);
+    reader.releaseLock();
+  }
+}
+
+async function errorPayload(
+  error: unknown,
+  data: unknown,
+  attemptSignal: AbortSignal,
+  timeoutMs: number,
+): Promise<unknown> {
   if (data) return data;
   const context = (error as { context?: unknown } | null)?.context;
   if (context instanceof Response) {
     try {
-      return await context.json();
+      return await runPhotoAttemptStage(
+        (stageSignal) => parseResponseJson(context, stageSignal),
+        attemptSignal,
+        timeoutMs,
+      );
     } catch {
       return null;
     }
@@ -120,14 +124,14 @@ export async function uploadAndRecognizePhoto(
     throw new PhotoRecognitionApiError('INVALID_IMAGE');
   }
 
-  const timeoutMs = stageTimeout(options.timeoutMs);
+  const timeoutMs = photoStageTimeout(options.timeoutMs);
   const attemptController = options.signal ? null : new AbortController();
   const signal = options.signal ?? attemptController!.signal;
   let uploaded = false;
   let cleanup: (() => Promise<void>) | undefined;
 
   try {
-    const { data: userData, error: userError } = await runBounded(
+    const { data: userData, error: userError } = await runPhotoAttemptStage(
       () => supabase.auth.getUser(),
       signal,
       timeoutMs,
@@ -136,7 +140,7 @@ export async function uploadAndRecognizePhoto(
 
     let bytes: ArrayBuffer;
     try {
-      bytes = await runBounded(async (stageSignal) => {
+      bytes = await runPhotoAttemptStage(async (stageSignal) => {
         const response = await fetch(photo.uri, { signal: stageSignal });
         if (!response.ok) throw new PhotoRecognitionApiError('INVALID_IMAGE');
         return await response.arrayBuffer();
@@ -156,7 +160,7 @@ export async function uploadAndRecognizePhoto(
     cleanup = async () => {
       const cleanupController = new AbortController();
       try {
-        await runBounded(async () => {
+        await runPhotoAttemptStage(async () => {
           const { error } = await bucket.remove([storagePath]);
           if (error) throw error;
         }, cleanupController.signal, timeoutMs);
@@ -172,7 +176,7 @@ export async function uploadAndRecognizePhoto(
     );
     let uploadResult: Awaited<typeof upload>;
     try {
-      uploadResult = await runBounded(() => upload, signal, timeoutMs);
+      uploadResult = await runPhotoAttemptStage(() => upload, signal, timeoutMs);
     } catch (error) {
       await cleanup();
       void upload.then((lateResult) => {
@@ -187,7 +191,7 @@ export async function uploadAndRecognizePhoto(
     }
     uploaded = true;
 
-    const { data, error } = await runBounded(
+    const { data, error } = await runPhotoAttemptStage(
       (stageSignal) => supabase.functions.invoke('recognize-ingredients', {
         body: { storagePath },
         signal: stageSignal,
@@ -197,7 +201,7 @@ export async function uploadAndRecognizePhoto(
       timeoutMs,
     );
     if (error) {
-      const payload = await errorPayload(error, data);
+      const payload = await errorPayload(error, data, signal, timeoutMs);
       const parsedCode = RecognitionServerErrorCodeSchema.safeParse(
         (payload as { error?: { code?: unknown } } | null)?.error?.code,
       );

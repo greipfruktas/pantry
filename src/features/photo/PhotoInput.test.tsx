@@ -100,7 +100,7 @@ describe('PhotoInput on web', () => {
 
 describe('PhotoInput on native', () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    vi.resetAllMocks();
     native.requestCameraPermissionsAsync.mockResolvedValue({ granted: true });
     native.launchCameraAsync.mockResolvedValue({
       canceled: false,
@@ -171,6 +171,85 @@ describe('PhotoInput on native', () => {
       'Camera access is off. You can still type ingredients above.',
     )).toBeTruthy();
     expect(native.launchCameraAsync).not.toHaveBeenCalled();
+  });
+
+  it('bounds a stalled permission request and ignores its late result', async () => {
+    const permission = deferred<{ granted: boolean }>();
+    native.requestCameraPermissionsAsync.mockReturnValueOnce(permission.promise);
+    render(<NativePhotoInput onConfirmed={vi.fn()} stageTimeoutMs={5} />);
+
+    fireEvent.press(screen.getByLabelText('Take a photo'));
+    await waitFor(() => expect(native.requestCameraPermissionsAsync).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText(
+      'Photo recognition is unavailable right now. You can still type ingredients above.',
+    )).toBeTruthy();
+    expect(screen.queryByLabelText('Cancel photo attempt')).toBeNull();
+
+    await act(async () => permission.resolve({ granted: true }));
+    expect(native.launchCameraAsync).not.toHaveBeenCalled();
+  });
+
+  it('bounds a stalled camera capture and ignores its late result', async () => {
+    const capture = deferred<{
+      assets: { height: number; uri: string; width: number }[];
+      canceled: false;
+    }>();
+    native.launchCameraAsync.mockReturnValueOnce(capture.promise);
+    render(<NativePhotoInput onConfirmed={vi.fn()} stageTimeoutMs={5} />);
+
+    fireEvent.press(screen.getByLabelText('Take a photo'));
+    await waitFor(() => expect(native.launchCameraAsync).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText(
+      'Photo recognition is unavailable right now. You can still type ingredients above.',
+    )).toBeTruthy();
+    expect(screen.queryByLabelText('Cancel photo attempt')).toBeNull();
+
+    await act(async () => capture.resolve({
+      assets: [{ height: 1_200, uri: 'file://late.jpg', width: 2_400 }],
+      canceled: false,
+    }));
+    expect(native.manipulateAsync).not.toHaveBeenCalled();
+  });
+
+  it('bounds stalled image manipulation and never uploads its late output', async () => {
+    const manipulation = deferred<{ height: number; uri: string; width: number }>();
+    native.manipulateAsync.mockReturnValueOnce(manipulation.promise);
+    render(<NativePhotoInput onConfirmed={vi.fn()} stageTimeoutMs={5} />);
+
+    fireEvent.press(screen.getByLabelText('Take a photo'));
+    await waitFor(() => expect(native.manipulateAsync).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText(
+      'Photo recognition is unavailable right now. You can still type ingredients above.',
+    )).toBeTruthy();
+    expect(screen.queryByLabelText('Cancel photo attempt')).toBeNull();
+
+    await act(async () => manipulation.resolve({
+      height: 800,
+      uri: 'file://late-resized.jpg',
+      width: 1_600,
+    }));
+    expect(native.uploadAndRecognizePhoto).not.toHaveBeenCalled();
+  });
+
+  it('cancels a stalled native capture promptly and ignores its late result', async () => {
+    const capture = deferred<{
+      assets: { height: number; uri: string; width: number }[];
+      canceled: false;
+    }>();
+    native.launchCameraAsync.mockReturnValueOnce(capture.promise);
+    render(<NativePhotoInput onConfirmed={vi.fn()} />);
+
+    fireEvent.press(screen.getByLabelText('Take a photo'));
+    await waitFor(() => expect(native.launchCameraAsync).toHaveBeenCalledTimes(1));
+    fireEvent.press(screen.getByLabelText('Cancel photo attempt'));
+
+    expect(screen.queryByLabelText('Cancel photo attempt')).toBeNull();
+    expect(screen.getByLabelText('Take a photo')).toBeTruthy();
+    await act(async () => capture.resolve({
+      assets: [{ height: 1_200, uri: 'file://late.jpg', width: 2_400 }],
+      canceled: false,
+    }));
+    expect(native.manipulateAsync).not.toHaveBeenCalled();
   });
 
   it('aborts the attempt on unmount and ignores its late result', async () => {

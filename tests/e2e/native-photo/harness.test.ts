@@ -3,15 +3,30 @@ import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 
+import { resolveAndroidApplicationId } from '../../../app.config';
 import { requestFixture } from '../../../src/domain/test-fixtures';
 import { RecipeAiProvider } from '../../../supabase/functions/_shared/providers/recipe-ai';
 import { VisionAiProvider } from '../../../supabase/functions/_shared/providers/vision-ai';
 import { validateProviderRecipeOutput } from '../../../supabase/functions/_shared/validate-recipe';
 import { createFixtureProviderHandler } from './fixture-provider';
+import {
+  FIXTURE_ANDROID_APP_ID,
+  validateNativePhotoEnvironment,
+  verifyAndroidEmulator,
+} from './preflight';
 import { resetFixtureAccount } from './provision-account';
 
 const FIXTURE_KEY = 'native-photo-fixture-key';
 const PROJECT_ROOT = resolve(import.meta.dirname, '../../..');
+const SAFE_PREFLIGHT_ENVIRONMENT = {
+  appId: 'com.pantryrecipe.fixture',
+  appSupabaseUrlAndroid: 'http://10.0.2.2:54321',
+  deviceId: 'emulator-5554',
+  email: 'native-photo@example.test',
+  platform: 'android',
+  providerEdgeUrl: 'http://host.docker.internal:54329',
+  providerPort: '54329',
+};
 
 function sourceFiles(directory: string): string[] {
   return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
@@ -149,7 +164,57 @@ describe('native photo account reset', () => {
 });
 
 describe('native photo executable harness', () => {
-  it('defines one documented fixture-only command, stable app identity, and local state reset', () => {
+  it('accepts only the dedicated fixture identity and emulator-local Android backend', () => {
+    expect(validateNativePhotoEnvironment(SAFE_PREFLIGHT_ENVIRONMENT)).toEqual(
+      SAFE_PREFLIGHT_ENVIRONMENT,
+    );
+    for (const unsafeEnvironment of [
+      { ...SAFE_PREFLIGHT_ENVIRONMENT, appId: 'com.pantryrecipe.app' },
+      { ...SAFE_PREFLIGHT_ENVIRONMENT, appSupabaseUrlAndroid: 'https://project.supabase.co' },
+      { ...SAFE_PREFLIGHT_ENVIRONMENT, appSupabaseUrlAndroid: 'http://127.0.0.1:54321' },
+      { ...SAFE_PREFLIGHT_ENVIRONMENT, email: 'owner@example.com' },
+      { ...SAFE_PREFLIGHT_ENVIRONMENT, platform: 'ios' },
+    ]) {
+      expect(() => validateNativePhotoEnvironment(unsafeEnvironment)).toThrow();
+    }
+  });
+
+  it('selects an online Android emulator and rejects physical devices', async () => {
+    const commands: string[][] = [];
+    const emulatorRunner = vi.fn(async (arguments_: readonly string[]) => {
+      commands.push([...arguments_]);
+      return {
+        exitCode: 0,
+        stderr: '',
+        stdout: arguments_.at(-1) === 'get-state' ? 'device\n' : '1\n',
+      };
+    });
+
+    await expect(verifyAndroidEmulator('emulator-5554', emulatorRunner)).resolves.toBe(
+      'emulator-5554',
+    );
+    expect(commands).toEqual([
+      ['-s', 'emulator-5554', 'get-state'],
+      ['-s', 'emulator-5554', 'shell', 'getprop', 'ro.kernel.qemu'],
+    ]);
+
+    const physicalRunner = vi.fn();
+    await expect(verifyAndroidEmulator('R58M1234ABC', physicalRunner)).rejects.toThrow(
+      'emulator',
+    );
+    expect(physicalRunner).not.toHaveBeenCalled();
+
+    const nonQemuRunner = vi.fn(async (arguments_: readonly string[]) => ({
+      exitCode: 0,
+      stderr: '',
+      stdout: arguments_.at(-1) === 'get-state' ? 'device\n' : '0\n',
+    }));
+    await expect(verifyAndroidEmulator('emulator-5556', nonQemuRunner)).rejects.toThrow(
+      'qemu',
+    );
+  });
+
+  it('defines one documented fixture-only command, selected device, and safe reset order', () => {
     const packageJson = JSON.parse(readFileSync(resolve(PROJECT_ROOT, 'package.json'), 'utf8'));
     const appJson = JSON.parse(readFileSync(resolve(PROJECT_ROOT, 'app.json'), 'utf8'));
     const scriptPath = resolve(PROJECT_ROOT, 'scripts/test-native-photo-e2e.sh');
@@ -159,6 +224,7 @@ describe('native photo executable harness', () => {
       'utf8',
     );
     const documentation = readFileSync(resolve(PROJECT_ROOT, 'tests/e2e/README.md'), 'utf8');
+    const flow = readFileSync(resolve(PROJECT_ROOT, 'tests/e2e/mobile-photo.yaml'), 'utf8');
 
     expect(packageJson.scripts['e2e:native-photo']).toBe('bash scripts/test-native-photo-e2e.sh');
     expect(statSync(scriptPath).mode & 0o111).not.toBe(0);
@@ -168,15 +234,36 @@ describe('native photo executable harness', () => {
       'android.permission.READ_EXTERNAL_STORAGE',
       'android.permission.WRITE_EXTERNAL_STORAGE',
     ]);
-    expect(example).toContain('APP_ID=com.pantryrecipe.app');
+    expect(FIXTURE_ANDROID_APP_ID).toBe('com.pantryrecipe.fixture');
+    expect(resolveAndroidApplicationId({})).toBe('com.pantryrecipe.app');
+    expect(resolveAndroidApplicationId({ E2E_NATIVE_PHOTO_BUILD: '1' })).toBe(
+      FIXTURE_ANDROID_APP_ID,
+    );
+    expect(() => resolveAndroidApplicationId({
+      E2E_NATIVE_PHOTO_BUILD: '1',
+      NODE_ENV: 'production',
+    })).toThrow('forbidden in production');
+    expect(example).toContain('APP_ID=com.pantryrecipe.fixture');
+    expect(example).toContain('E2E_ANDROID_DEVICE=emulator-5554');
     expect(example).toContain('E2E_PLATFORM=android');
     expect(script).toMatch(/supabase db reset/u);
     expect(script).toContain('fixture-provider.ts');
     expect(script).toContain('provision-account.ts');
-    expect(script).toContain('expo "run:${E2E_PLATFORM}"');
-    expect(script).toContain('maestro test tests/e2e/mobile-photo.yaml');
+    expect(script).toContain('preflight.ts');
+    expect(script.indexOf('preflight.ts')).toBeLessThan(script.indexOf('supabase db reset'));
+    expect(script).toContain('expo "run:${E2E_PLATFORM}" --device "$E2E_ANDROID_DEVICE"');
+    expect(script).toContain('--app-id "$APP_ID"');
+    expect(script).toContain('maestro --device "$E2E_ANDROID_DEVICE" test');
     expect(documentation).toContain('npm run e2e:native-photo');
-    expect(documentation).toContain('iOS Simulator cannot launch the camera');
+    expect(documentation).toContain('E2E_ANDROID_DEVICE');
+    expect(documentation).toContain('iOS Simulator cannot launch');
+    expect(flow).toContain('- assertVisible: "Tomato"');
+    expect(flow).toContain('- assertVisible: "Basil"');
+    expect(flow).toContain('- assertVisible: "96% confidence"');
+    expect(flow).toContain('- assertVisible: "91% confidence"');
+    expect(flow).toContain('clearState: true');
+    expect(flow).not.toContain('Add Tomato to recognized ingredients');
+    expect(flow).not.toContain('Add Basil to recognized ingredients');
 
     const productionSources = [
       ...sourceFiles(resolve(PROJECT_ROOT, 'app')),

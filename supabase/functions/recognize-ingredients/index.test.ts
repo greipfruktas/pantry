@@ -239,6 +239,38 @@ testCase('rejects truncated and valid-prefix garbage images before provider acce
   }
 });
 
+testCase('rejects a valid JPEG followed by garbage and a second EOI before provider access', async () => {
+  const jpegWithTrailingPayload = new Uint8Array([
+    ...VALID_JPEG_BYTES,
+    0x61,
+    0x74,
+    0x74,
+    0x61,
+    0x63,
+    0x6b,
+    0xff,
+    0xd9,
+  ]);
+  let providerCalled = false;
+  const response = await handler({
+    provider: { recognize: async () => {
+      providerCalled = true;
+      return { candidates: [{ confidence: 0.8, name: 'tomato' }] };
+    } },
+    repository: repository({
+      downloadImage: async () => jpegWithTrailingPayload,
+      inspectImage: async () => ({
+        mimeType: 'image/jpeg',
+        size: jpegWithTrailingPayload.byteLength,
+      }),
+    }),
+  })(request());
+
+  assert.equal(response.status, 400);
+  assert.equal(await errorCode(response), 'INVALID_INPUT');
+  assert.equal(providerCalled, false);
+});
+
 testCase('rejects oversized decoded dimensions before provider access', async () => {
   for (const oversized of [
     jpegWithDimensions(4_097, 1),
