@@ -17,6 +17,16 @@
         }
       ]
     ],
+    "ios": {
+      "bundleIdentifier": "com.pantryrecipe.app"
+    },
+    "android": {
+      "package": "com.pantryrecipe.app",
+      "blockedPermissions": [
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE"
+      ]
+    },
     "web": {
       "bundler": "metro"
     },

@@ -10,6 +10,7 @@ import {
   type VisionProvider,
 } from '../_shared/providers/vision.ts';
 import { readBoundedBody, withAbort } from '../_shared/read-body.ts';
+import { validateDecodedImage } from '../_shared/validate-image.ts';
 
 const MAX_REQUEST_BYTES = 4_096;
 const MAX_IMAGE_BYTES = 4_194_304;
@@ -145,14 +146,6 @@ function validatedMimeType(value: unknown): VisionImageMimeType | null {
     : null;
 }
 
-function hasExpectedSignature(bytes: Uint8Array, mimeType: VisionImageMimeType): boolean {
-  if (mimeType === 'image/jpeg') {
-    return bytes.byteLength >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
-  }
-  const png = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
-  return bytes.byteLength >= png.length && png.every((value, index) => bytes[index] === value);
-}
-
 function validatedCandidates(output: unknown): RecognitionCandidate[] {
   const parsed = ProviderOutputSchema.safeParse(output);
   if (!parsed.success) throw new VisionProviderError('INVALID_OUTPUT');
@@ -265,9 +258,14 @@ export function createRecognizeIngredientsHandler(dependencies: RecognizeIngredi
       const bytes = await withAbort(repository.downloadImage(storagePath, signal), signal);
       if (
         bytes.byteLength !== metadata.size ||
-        bytes.byteLength > MAX_IMAGE_BYTES ||
-        !hasExpectedSignature(bytes, mimeType)
+        bytes.byteLength > MAX_IMAGE_BYTES
       ) {
+        throw new RecognitionFunctionError('INVALID_INPUT');
+      }
+      try {
+        await validateDecodedImage(bytes, mimeType, signal);
+      } catch (error) {
+        if (signal.aborted) throw error;
         throw new RecognitionFunctionError('INVALID_INPUT');
       }
 

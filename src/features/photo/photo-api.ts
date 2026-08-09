@@ -4,6 +4,7 @@ import { supabase } from '@/src/lib/supabase';
 import type { PhotoCandidate } from './PhotoConfirmationScreen';
 
 const MAX_PHOTO_BYTES = 4_194_304;
+const DEFAULT_STAGE_TIMEOUT_MS = 15_000;
 const ALLOWED_MIME_TYPES = new Set(['image/jpeg', 'image/png']);
 
 const RecognitionResponseSchema = z.object({
@@ -38,10 +39,53 @@ export interface PreparedPhoto {
   uri: string;
 }
 
+export interface PhotoAttemptOptions {
+  signal?: AbortSignal;
+  timeoutMs?: number;
+}
+
 export class PhotoRecognitionApiError extends Error {
   constructor(readonly code: PhotoRecognitionApiErrorCode) {
     super(code);
     this.name = 'PhotoRecognitionApiError';
+  }
+}
+
+class PhotoAttemptStoppedError extends Error {
+  constructor() {
+    super('PHOTO_ATTEMPT_STOPPED');
+    this.name = 'PhotoAttemptStoppedError';
+  }
+}
+
+function stageTimeout(value: number | undefined): number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0
+    ? value
+    : DEFAULT_STAGE_TIMEOUT_MS;
+}
+
+async function runBounded<T>(
+  operation: (signal: AbortSignal) => Promise<T>,
+  attemptSignal: AbortSignal,
+  timeoutMs: number,
+): Promise<T> {
+  if (attemptSignal.aborted) throw new PhotoAttemptStoppedError();
+  const controller = new AbortController();
+  const stop = () => controller.abort();
+  attemptSignal.addEventListener('abort', stop, { once: true });
+  const deadline = setTimeout(stop, timeoutMs);
+  try {
+    return await new Promise<T>((resolve, reject) => {
+      const stopped = () => reject(new PhotoAttemptStoppedError());
+      controller.signal.addEventListener('abort', stopped, { once: true });
+      Promise.resolve()
+        .then(() => operation(controller.signal))
+        .then(resolve, reject)
+        .finally(() => controller.signal.removeEventListener('abort', stopped));
+    });
+  } finally {
+    clearTimeout(deadline);
+    attemptSignal.removeEventListener('abort', stop);
   }
 }
 
@@ -68,39 +112,90 @@ async function errorPayload(error: unknown, data: unknown): Promise<unknown> {
   return null;
 }
 
-export async function uploadAndRecognizePhoto(photo: PreparedPhoto): Promise<RecognitionResult> {
+export async function uploadAndRecognizePhoto(
+  photo: PreparedPhoto,
+  options: PhotoAttemptOptions = {},
+): Promise<RecognitionResult> {
   if (!ALLOWED_MIME_TYPES.has(photo.mimeType)) {
     throw new PhotoRecognitionApiError('INVALID_IMAGE');
   }
 
-  const { data: userData, error: userError } = await supabase.auth.getUser();
-  if (userError || !userData.user) throw new PhotoRecognitionApiError('AUTH_REQUIRED');
-
-  let response: Response;
-  try {
-    response = await fetch(photo.uri);
-  } catch {
-    throw new PhotoRecognitionApiError('INVALID_IMAGE');
-  }
-  if (!response.ok) throw new PhotoRecognitionApiError('INVALID_IMAGE');
-
-  const bytes = await response.arrayBuffer();
-  if (bytes.byteLength === 0 || bytes.byteLength > MAX_PHOTO_BYTES) {
-    throw new PhotoRecognitionApiError('INVALID_IMAGE');
-  }
-
-  const storagePath = `${userData.user.id}/${uniqueFileName()}.${extensionFor(photo.mimeType)}`;
-  const { error: uploadError } = await supabase.storage.from('food-scans').upload(
-    storagePath,
-    bytes,
-    { contentType: photo.mimeType, upsert: false },
-  );
-  if (uploadError) throw new PhotoRecognitionApiError('UPLOAD_FAILED');
+  const timeoutMs = stageTimeout(options.timeoutMs);
+  const attemptController = options.signal ? null : new AbortController();
+  const signal = options.signal ?? attemptController!.signal;
+  let uploaded = false;
+  let cleanup: (() => Promise<void>) | undefined;
 
   try {
-    const { data, error } = await supabase.functions.invoke('recognize-ingredients', {
-      body: { storagePath },
-    });
+    const { data: userData, error: userError } = await runBounded(
+      () => supabase.auth.getUser(),
+      signal,
+      timeoutMs,
+    );
+    if (userError || !userData.user) throw new PhotoRecognitionApiError('AUTH_REQUIRED');
+
+    let bytes: ArrayBuffer;
+    try {
+      bytes = await runBounded(async (stageSignal) => {
+        const response = await fetch(photo.uri, { signal: stageSignal });
+        if (!response.ok) throw new PhotoRecognitionApiError('INVALID_IMAGE');
+        return await response.arrayBuffer();
+      }, signal, timeoutMs);
+    } catch (error) {
+      if (error instanceof PhotoAttemptStoppedError || error instanceof PhotoRecognitionApiError) {
+        throw error;
+      }
+      throw new PhotoRecognitionApiError('INVALID_IMAGE');
+    }
+    if (bytes.byteLength === 0 || bytes.byteLength > MAX_PHOTO_BYTES) {
+      throw new PhotoRecognitionApiError('INVALID_IMAGE');
+    }
+
+    const storagePath = `${userData.user.id}/${uniqueFileName()}.${extensionFor(photo.mimeType)}`;
+    const bucket = supabase.storage.from('food-scans');
+    cleanup = async () => {
+      const cleanupController = new AbortController();
+      try {
+        await runBounded(async () => {
+          const { error } = await bucket.remove([storagePath]);
+          if (error) throw error;
+        }, cleanupController.signal, timeoutMs);
+      } catch {
+        // A later bucket-level orphan sweep handles deletion failures.
+      }
+    };
+
+    const upload = bucket.upload(
+      storagePath,
+      bytes,
+      { contentType: photo.mimeType, upsert: false },
+    );
+    let uploadResult: Awaited<typeof upload>;
+    try {
+      uploadResult = await runBounded(() => upload, signal, timeoutMs);
+    } catch (error) {
+      await cleanup();
+      void upload.then((lateResult) => {
+        if (!lateResult.error) return cleanup!();
+      }).catch(() => undefined);
+      if (error instanceof PhotoAttemptStoppedError) throw error;
+      throw new PhotoRecognitionApiError('UPLOAD_FAILED');
+    }
+    if (uploadResult.error) {
+      await cleanup();
+      throw new PhotoRecognitionApiError('UPLOAD_FAILED');
+    }
+    uploaded = true;
+
+    const { data, error } = await runBounded(
+      (stageSignal) => supabase.functions.invoke('recognize-ingredients', {
+        body: { storagePath },
+        signal: stageSignal,
+        timeout: timeoutMs,
+      }),
+      signal,
+      timeoutMs,
+    );
     if (error) {
       const payload = await errorPayload(error, data);
       const parsedCode = RecognitionServerErrorCodeSchema.safeParse(
@@ -115,11 +210,8 @@ export async function uploadAndRecognizePhoto(photo: PreparedPhoto): Promise<Rec
     if (!parsed.success) throw new PhotoRecognitionApiError('PROVIDER_UNAVAILABLE');
     return parsed.data;
   } catch (error) {
-    try {
-      await supabase.storage.from('food-scans').remove([storagePath]);
-    } catch {
-      // Preserve the recognition failure. The tracked scan remains available for later cleanup.
-    }
-    throw error;
+    if (uploaded && cleanup) await cleanup();
+    if (error instanceof PhotoRecognitionApiError) throw error;
+    throw new PhotoRecognitionApiError('PROVIDER_UNAVAILABLE');
   }
 }

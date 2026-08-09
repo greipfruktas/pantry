@@ -3,6 +3,13 @@ import assert from 'node:assert/strict';
 import { VisionAiProvider } from '../_shared/providers/vision-ai.ts';
 import { VisionProviderError, type VisionProvider } from '../_shared/providers/vision.ts';
 import {
+  jpegWithDimensions,
+  PNG_ICCP_BOMB_BYTES,
+  PNG_IDAT_BOMB_BYTES,
+  VALID_JPEG_BYTES,
+  VALID_PNG_BYTES,
+} from '../_test/image-fixtures.ts';
+import {
   createRecognizeIngredientsHandler,
   type RecognitionRepository,
 } from './index.ts';
@@ -16,7 +23,7 @@ const testCase: TestRegistrar = deno?.test ?? ((name, test) => {
 
 const USER_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const SCAN_ID = '11111111-1111-4111-8111-111111111111';
-const JPEG_BYTES = new Uint8Array([0xff, 0xd8, 0xff, 0xd9]);
+const JPEG_BYTES = VALID_JPEG_BYTES;
 
 function request(storagePath = `${USER_ID}/scan.jpg`, authorization = 'Bearer test-token') {
   return new Request('http://localhost/recognize-ingredients', {
@@ -120,7 +127,10 @@ testCase('rejects invalid MIME metadata and oversized stored images before downl
     let downloaded = false;
     let providerCalled = false;
     const response = await handler({
-      provider: { recognize: async () => { providerCalled = true; } },
+      provider: { recognize: async () => {
+        providerCalled = true;
+        return { candidates: [{ confidence: 0.8, name: 'tomato' }] };
+      } },
       repository: repository({
         downloadImage: async () => { downloaded = true; return JPEG_BYTES; },
         inspectImage: async () => metadata,
@@ -159,7 +169,10 @@ testCase('marks a MIME-spoofed tracked scan failed without calling the provider'
   let failed = false;
   let providerCalled = false;
   const response = await handler({
-    provider: { recognize: async () => { providerCalled = true; } },
+    provider: { recognize: async () => {
+      providerCalled = true;
+      return { candidates: [{ confidence: 0.8, name: 'tomato' }] };
+    } },
     repository: repository({
       createScan: async () => { created = true; return { scanId: SCAN_ID }; },
       downloadImage: async () => new TextEncoder().encode('not a jpeg'),
@@ -172,6 +185,101 @@ testCase('marks a MIME-spoofed tracked scan failed without calling the provider'
   assert.equal(created, true);
   assert.equal(failed, true);
   assert.equal(providerCalled, false);
+});
+
+testCase('accepts complete decodable JPEG and PNG images before provider access', async () => {
+  for (const fixture of [
+    { bytes: VALID_JPEG_BYTES, mimeType: 'image/jpeg' },
+    { bytes: VALID_PNG_BYTES, mimeType: 'image/png' },
+  ] as const) {
+    let providerCalled = false;
+    const response = await handler({
+      provider: { recognize: async () => {
+        providerCalled = true;
+        return { candidates: [{ confidence: 0.8, name: 'tomato' }] };
+      } },
+      repository: repository({
+        downloadImage: async () => fixture.bytes,
+        inspectImage: async () => ({ mimeType: fixture.mimeType, size: fixture.bytes.byteLength }),
+      }),
+    })(request(fixture.mimeType === 'image/png' ? `${USER_ID}/scan.png` : undefined));
+
+    assert.equal(response.status, 200);
+    assert.equal(providerCalled, true);
+  }
+});
+
+testCase('rejects truncated and valid-prefix garbage images before provider access', async () => {
+  for (const fixture of [
+    { bytes: VALID_JPEG_BYTES.slice(0, -2), mimeType: 'image/jpeg' },
+    { bytes: VALID_PNG_BYTES.slice(0, -8), mimeType: 'image/png' },
+    { bytes: VALID_PNG_BYTES, mimeType: 'image/jpeg' },
+    { bytes: VALID_JPEG_BYTES, mimeType: 'image/png' },
+    { bytes: new Uint8Array([0xff, 0xd8, 0xff, 0x00, 0x01, 0x02]), mimeType: 'image/jpeg' },
+    {
+      bytes: new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]),
+      mimeType: 'image/png',
+    },
+  ] as const) {
+    let providerCalled = false;
+    const response = await handler({
+      provider: { recognize: async () => {
+        providerCalled = true;
+        return { candidates: [{ confidence: 0.8, name: 'tomato' }] };
+      } },
+      repository: repository({
+        downloadImage: async () => fixture.bytes,
+        inspectImage: async () => ({ mimeType: fixture.mimeType, size: fixture.bytes.byteLength }),
+      }),
+    })(request(fixture.mimeType === 'image/png' ? `${USER_ID}/scan.png` : undefined));
+
+    assert.equal(response.status, 400);
+    assert.equal(await errorCode(response), 'INVALID_INPUT');
+    assert.equal(providerCalled, false);
+  }
+});
+
+testCase('rejects oversized decoded dimensions before provider access', async () => {
+  for (const oversized of [
+    jpegWithDimensions(4_097, 1),
+    jpegWithDimensions(3_000, 3_000),
+  ]) {
+    let providerCalled = false;
+    const response = await handler({
+      provider: { recognize: async () => {
+        providerCalled = true;
+        return { candidates: [{ confidence: 0.8, name: 'tomato' }] };
+      } },
+      repository: repository({
+        downloadImage: async () => oversized,
+        inspectImage: async () => ({ mimeType: 'image/jpeg', size: oversized.byteLength }),
+      }),
+    })(request());
+
+    assert.equal(response.status, 400);
+    assert.equal(await errorCode(response), 'INVALID_INPUT');
+    assert.equal(providerCalled, false);
+  }
+});
+
+testCase('rejects PNG decompression bombs before provider access', async () => {
+  for (const bomb of [PNG_IDAT_BOMB_BYTES, PNG_ICCP_BOMB_BYTES]) {
+    let providerCalled = false;
+    const response = await handler({
+      provider: { recognize: async () => {
+        providerCalled = true;
+        return { candidates: [{ confidence: 0.8, name: 'tomato' }] };
+      } },
+      repository: repository({
+        downloadImage: async () => bomb,
+        inspectImage: async () => ({ mimeType: 'image/png', size: bomb.byteLength }),
+      }),
+    })(request(`${USER_ID}/scan.png`));
+
+    assert.equal(response.status, 400);
+    assert.equal(await errorCode(response), 'INVALID_INPUT');
+    assert.equal(providerCalled, false);
+  }
 });
 
 testCase('persists validated editable candidates and keeps low-confidence results', async () => {
@@ -281,7 +389,10 @@ testCase('vision adapter keeps credentials server-side and sends the validated i
     model: 'vision-test',
   });
 
-  const output = await adapter.recognize({ bytes: JPEG_BYTES, mimeType: 'image/jpeg' });
+  const output = await adapter.recognize({
+    bytes: new Uint8Array([0xff, 0xd8, 0xff, 0xd9]),
+    mimeType: 'image/jpeg',
+  });
 
   assert.deepEqual(output, { candidates: [{ confidence: 0.8, name: 'tomato' }] });
   assert.equal(seenRequest?.headers.get('authorization'), 'Bearer server-secret');

@@ -1,7 +1,8 @@
 appId: ${APP_ID}
 ---
-# Precondition: the E2E environment uses deterministic recognition and recipe-provider fixtures.
-- launchApp
+# Run through `npm run e2e:native-photo`, which provisions deterministic local providers and state.
+- launchApp:
+    clearState: true
 - runFlow:
     when:
       visible: "Welcome back"

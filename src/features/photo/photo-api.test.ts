@@ -3,6 +3,16 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { supabase } from '@/src/lib/supabase';
 import { PhotoRecognitionApiError, uploadAndRecognizePhoto } from './photo-api';
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((resolvePromise, rejectPromise) => {
+    resolve = resolvePromise;
+    reject = rejectPromise;
+  });
+  return { promise, reject, resolve };
+}
+
 const client = vi.hoisted(() => ({
   getUser: vi.fn(),
   invoke: vi.fn(),
@@ -21,6 +31,8 @@ vi.mock('@/src/lib/supabase', () => ({
 describe('uploadAndRecognizePhoto', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
     client.getUser.mockResolvedValue({
       data: { user: { id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' } },
       error: null,
@@ -52,9 +64,10 @@ describe('uploadAndRecognizePhoto', () => {
     expect(path).toMatch(/^aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\/[a-zA-Z0-9-]+\.jpg$/u);
     expect(new Uint8Array(uploaded)).toEqual(new Uint8Array(bytes));
     expect(options).toEqual({ contentType: 'image/jpeg', upsert: false });
-    expect(supabase.functions.invoke).toHaveBeenCalledWith('recognize-ingredients', {
-      body: { storagePath: path },
-    });
+    expect(supabase.functions.invoke).toHaveBeenCalledWith(
+      'recognize-ingredients',
+      expect.objectContaining({ body: { storagePath: path }, signal: expect.any(AbortSignal) }),
+    );
     expect(result).toEqual({
       candidates: [{ confidence: 0.82, name: 'tomato' }],
       scanId: '11111111-1111-4111-8111-111111111111',
@@ -90,6 +103,132 @@ describe('uploadAndRecognizePhoto', () => {
       uri: 'file://resized.jpg',
     })).rejects.toMatchObject({ code: 'PROVIDER_UNAVAILABLE' });
 
+    const [path] = client.upload.mock.calls[0];
+    expect(client.remove).toHaveBeenCalledWith([path]);
+  });
+
+  it('bounds stalled authentication before reading or uploading the file', async () => {
+    vi.useFakeTimers();
+    const fileFetch = vi.fn();
+    vi.stubGlobal('fetch', fileFetch);
+    client.getUser.mockReturnValueOnce(new Promise(() => undefined));
+
+    const recognition = uploadAndRecognizePhoto(
+      { mimeType: 'image/jpeg', uri: 'file://resized.jpg' },
+      { timeoutMs: 5 },
+    );
+    const rejected = expect(recognition).rejects.toMatchObject({ code: 'PROVIDER_UNAVAILABLE' });
+
+    await vi.advanceTimersByTimeAsync(5);
+    await rejected;
+    expect(fileFetch).not.toHaveBeenCalled();
+    expect(client.upload).not.toHaveBeenCalled();
+  });
+
+  it('bounds a stalled local file read before uploading', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      arrayBuffer: () => new Promise(() => undefined),
+      ok: true,
+    }));
+
+    const recognition = uploadAndRecognizePhoto(
+      { mimeType: 'image/jpeg', uri: 'file://resized.jpg' },
+      { timeoutMs: 5 },
+    );
+    const rejected = expect(recognition).rejects.toMatchObject({ code: 'PROVIDER_UNAVAILABLE' });
+
+    await vi.advanceTimersByTimeAsync(5);
+    await rejected;
+    expect(client.upload).not.toHaveBeenCalled();
+  });
+
+  it('cleans a late successful upload after the upload stage times out', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(
+      new Uint8Array([0xff, 0xd8, 0xff, 0xd9]),
+      { status: 200 },
+    )));
+    const upload = deferred<{ data: { path: string }; error: null }>();
+    client.upload.mockReturnValueOnce(upload.promise);
+
+    const recognition = uploadAndRecognizePhoto(
+      { mimeType: 'image/jpeg', uri: 'file://resized.jpg' },
+      { timeoutMs: 5 },
+    );
+    const rejected = expect(recognition).rejects.toMatchObject({ code: 'PROVIDER_UNAVAILABLE' });
+    await vi.advanceTimersByTimeAsync(5);
+    await rejected;
+
+    const [path] = client.upload.mock.calls[0];
+    expect(client.remove).toHaveBeenCalledTimes(1);
+    upload.resolve({ data: { path }, error: null });
+    await vi.runAllTimersAsync();
+
+    expect(client.remove).toHaveBeenCalledWith([path]);
+    expect(client.remove).toHaveBeenCalledTimes(2);
+    expect(client.invoke).not.toHaveBeenCalled();
+  });
+
+  it('attempts cleanup when Storage resolves an upload error', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(
+      new Uint8Array([0xff, 0xd8, 0xff, 0xd9]),
+      { status: 200 },
+    )));
+    client.upload.mockResolvedValueOnce({ data: null, error: new Error('upload failed') });
+
+    await expect(uploadAndRecognizePhoto({
+      mimeType: 'image/jpeg',
+      uri: 'file://resized.jpg',
+    })).rejects.toMatchObject({ code: 'UPLOAD_FAILED' });
+
+    const [path] = client.upload.mock.calls[0];
+    expect(client.remove).toHaveBeenCalledWith([path]);
+    expect(client.invoke).not.toHaveBeenCalled();
+  });
+
+  it('aborts a stalled invocation and bounds cleanup after upload', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(
+      new Uint8Array([0xff, 0xd8, 0xff, 0xd9]),
+      { status: 200 },
+    )));
+    let invocationSignal: AbortSignal | undefined;
+    client.invoke.mockImplementationOnce((_name, options) => {
+      invocationSignal = options.signal;
+      return new Promise(() => undefined);
+    });
+    client.remove.mockReturnValueOnce(new Promise(() => undefined));
+
+    const recognition = uploadAndRecognizePhoto(
+      { mimeType: 'image/jpeg', uri: 'file://resized.jpg' },
+      { timeoutMs: 5 },
+    );
+    const rejected = expect(recognition).rejects.toMatchObject({ code: 'PROVIDER_UNAVAILABLE' });
+
+    await vi.advanceTimersByTimeAsync(10);
+    await rejected;
+    expect(invocationSignal?.aborted).toBe(true);
+    expect(client.remove).toHaveBeenCalledTimes(1);
+  });
+
+  it('aborts an in-flight attempt and removes its uploaded object', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(
+      new Uint8Array([0xff, 0xd8, 0xff, 0xd9]),
+      { status: 200 },
+    )));
+    const invocation = deferred<never>();
+    client.invoke.mockReturnValueOnce(invocation.promise);
+    const controller = new AbortController();
+
+    const recognition = uploadAndRecognizePhoto(
+      { mimeType: 'image/jpeg', uri: 'file://resized.jpg' },
+      { signal: controller.signal, timeoutMs: 100 },
+    );
+    await vi.waitFor(() => expect(client.invoke).toHaveBeenCalledTimes(1));
+    controller.abort();
+
+    await expect(recognition).rejects.toMatchObject({ code: 'PROVIDER_UNAVAILABLE' });
     const [path] = client.upload.mock.calls[0];
     expect(client.remove).toHaveBeenCalledWith([path]);
   });

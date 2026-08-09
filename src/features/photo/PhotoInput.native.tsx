@@ -1,6 +1,6 @@
 import { manipulateAsync, SaveFormat } from 'expo-image-manipulator';
 import * as ImagePicker from 'expo-image-picker';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import type { IngredientInput } from '@/src/domain/ingredients';
@@ -19,16 +19,56 @@ export interface PhotoInputProps {
   onConfirmed: (items: IngredientInput[]) => void;
 }
 
+interface PhotoAttempt {
+  controller: AbortController;
+  id: number;
+}
+
 export function PhotoInput({ onConfirmed }: PhotoInputProps) {
   const [candidates, setCandidates] = useState<PhotoCandidate[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [working, setWorking] = useState(false);
+  const activeAttempt = useRef<PhotoAttempt | null>(null);
+  const mounted = useRef(true);
+  const nextAttemptId = useRef(0);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      activeAttempt.current?.controller.abort();
+      activeAttempt.current = null;
+    };
+  }, []);
+
+  function isCurrent(attempt: PhotoAttempt): boolean {
+    return mounted.current &&
+      !attempt.controller.signal.aborted &&
+      activeAttempt.current?.id === attempt.id;
+  }
+
+  function cancelPhotoAttempt() {
+    const attempt = activeAttempt.current;
+    if (!attempt) return;
+    attempt.controller.abort();
+    activeAttempt.current = null;
+    setError(null);
+    setWorking(false);
+  }
 
   async function takePhoto() {
+    activeAttempt.current?.controller.abort();
+    const attempt: PhotoAttempt = {
+      controller: new AbortController(),
+      id: nextAttemptId.current + 1,
+    };
+    nextAttemptId.current = attempt.id;
+    activeAttempt.current = attempt;
     setError(null);
     setWorking(true);
     try {
       const permission = await ImagePicker.requestCameraPermissionsAsync();
+      if (!isCurrent(attempt)) return;
       if (!permission.granted) {
         setError('Camera access is off. You can still type ingredients above.');
         return;
@@ -40,6 +80,7 @@ export function PhotoInput({ onConfirmed }: PhotoInputProps) {
         mediaTypes: ['images'],
         quality: 1,
       });
+      if (!isCurrent(attempt)) return;
       if (result.canceled) return;
 
       const asset = result.assets[0];
@@ -53,15 +94,24 @@ export function PhotoInput({ onConfirmed }: PhotoInputProps) {
         [{ resize: { width: Math.min(asset.width, MAX_IMAGE_WIDTH) } }],
         { compress: 0.72, format: SaveFormat.JPEG },
       );
+      if (!isCurrent(attempt)) return;
       const recognition = await uploadAndRecognizePhoto({
         mimeType: 'image/jpeg',
         uri: prepared.uri,
+      }, {
+        signal: attempt.controller.signal,
       });
+      if (!isCurrent(attempt)) return;
       setCandidates(recognition.candidates);
     } catch {
-      setError('Photo recognition is unavailable right now. You can still type ingredients above.');
+      if (isCurrent(attempt)) {
+        setError('Photo recognition is unavailable right now. You can still type ingredients above.');
+      }
     } finally {
-      setWorking(false);
+      if (activeAttempt.current?.id === attempt.id) {
+        activeAttempt.current = null;
+        if (mounted.current) setWorking(false);
+      }
     }
   }
 
@@ -87,6 +137,11 @@ export function PhotoInput({ onConfirmed }: PhotoInputProps) {
       >
         Take a photo
       </AppButton>
+      {working ? (
+        <AppButton accessibilityLabel="Cancel photo attempt" onPress={cancelPhotoAttempt}>
+          Cancel photo
+        </AppButton>
+      ) : null}
       <AppText color="muted">
         Camera access is requested after you tap. Your photo is uploaded privately for recognition
         as a temporary scan.

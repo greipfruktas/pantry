@@ -1,10 +1,19 @@
-import { fireEvent, render, screen, userEvent, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, userEvent, waitFor } from '@testing-library/react-native';
+import { StrictMode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { PhotoConfirmationScreen } from './PhotoConfirmationScreen';
 import { PhotoInput as NativePhotoInput } from './PhotoInput.native';
 import { PhotoInput as WebPhotoInput } from './PhotoInput.web';
 import { uploadAndRecognizePhoto } from './photo-api';
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((resolvePromise) => {
+    resolve = resolvePromise;
+  });
+  return { promise, resolve };
+}
 
 const native = vi.hoisted(() => ({
   launchCameraAsync: vi.fn(),
@@ -118,6 +127,18 @@ describe('PhotoInput on native', () => {
     await waitFor(() => expect(native.requestCameraPermissionsAsync).toHaveBeenCalledTimes(1));
   });
 
+  it('keeps attempt tracking live across Strict Mode effect replay', async () => {
+    render(
+      <StrictMode>
+        <NativePhotoInput onConfirmed={vi.fn()} />
+      </StrictMode>,
+    );
+
+    fireEvent.press(screen.getByLabelText('Take a photo'));
+
+    expect(await screen.findByLabelText('Ingredient 1 name')).toBeTruthy();
+  });
+
   it('resizes and compresses a captured photo but keeps candidates provisional until confirmation', async () => {
     const onConfirmed = vi.fn();
     render(<NativePhotoInput onConfirmed={onConfirmed} />);
@@ -131,9 +152,8 @@ describe('PhotoInput on native', () => {
       { compress: 0.72, format: 'jpeg' },
     );
     expect(uploadAndRecognizePhoto).toHaveBeenCalledWith({
-      mimeType: 'image/jpeg',
-      uri: 'file://resized.jpg',
-    });
+      mimeType: 'image/jpeg', uri: 'file://resized.jpg',
+    }, expect.objectContaining({ signal: expect.any(AbortSignal) }));
     expect(onConfirmed).not.toHaveBeenCalled();
 
     fireEvent.press(screen.getByLabelText('Use 1 ingredient'));
@@ -151,5 +171,63 @@ describe('PhotoInput on native', () => {
       'Camera access is off. You can still type ingredients above.',
     )).toBeTruthy();
     expect(native.launchCameraAsync).not.toHaveBeenCalled();
+  });
+
+  it('aborts the attempt on unmount and ignores its late result', async () => {
+    const recognition = deferred<{
+      candidates: { confidence: number; name: string }[];
+      scanId: string;
+    }>();
+    let attemptSignal: AbortSignal | undefined;
+    native.uploadAndRecognizePhoto.mockImplementationOnce((_photo, options) => {
+      attemptSignal = options.signal;
+      return recognition.promise;
+    });
+    const onConfirmed = vi.fn();
+    const view = render(<NativePhotoInput onConfirmed={onConfirmed} />);
+
+    fireEvent.press(screen.getByLabelText('Take a photo'));
+    await waitFor(() => expect(native.uploadAndRecognizePhoto).toHaveBeenCalledTimes(1));
+    expect(attemptSignal?.aborted).toBe(false);
+
+    view.unmount();
+    expect(attemptSignal?.aborted).toBe(true);
+    await act(async () => recognition.resolve({
+      candidates: [{ confidence: 0.9, name: 'stale tomato' }],
+      scanId: '11111111-1111-4111-8111-111111111111',
+    }));
+    expect(onConfirmed).not.toHaveBeenCalled();
+  });
+
+  it('cancels and invalidates a stale attempt before a later attempt completes', async () => {
+    const first = deferred<{
+      candidates: { confidence: number; name: string }[];
+      scanId: string;
+    }>();
+    let firstSignal: AbortSignal | undefined;
+    native.uploadAndRecognizePhoto
+      .mockImplementationOnce((_photo, options) => {
+        firstSignal = options.signal;
+        return first.promise;
+      })
+      .mockResolvedValueOnce({
+        candidates: [{ confidence: 0.88, name: 'Basil' }],
+        scanId: '22222222-2222-4222-8222-222222222222',
+      });
+    render(<NativePhotoInput onConfirmed={vi.fn()} />);
+
+    fireEvent.press(screen.getByLabelText('Take a photo'));
+    await waitFor(() => expect(native.uploadAndRecognizePhoto).toHaveBeenCalledTimes(1));
+    fireEvent.press(screen.getByLabelText('Cancel photo attempt'));
+
+    expect(firstSignal?.aborted).toBe(true);
+    fireEvent.press(screen.getByLabelText('Take a photo'));
+    await waitFor(() => expect(screen.getByLabelText('Ingredient 1 name').props.value).toBe('Basil'));
+
+    await act(async () => first.resolve({
+      candidates: [{ confidence: 0.99, name: 'Stale tomato' }],
+      scanId: '11111111-1111-4111-8111-111111111111',
+    }));
+    expect(screen.getByLabelText('Ingredient 1 name').props.value).toBe('Basil');
   });
 });
