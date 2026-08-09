@@ -19,24 +19,41 @@ function requiredEnvironmentValue(name: string): string {
   return value;
 }
 
-export async function authenticateRequest(request: Request): Promise<AuthenticatedRequest | null> {
+function createUserClient(token: string, fetcher?: typeof fetch): SupabaseClient {
+  return createClient(
+    requiredEnvironmentValue('SUPABASE_URL'),
+    requiredEnvironmentValue('SUPABASE_ANON_KEY'),
+    {
+      auth: { autoRefreshToken: false, persistSession: false },
+      global: {
+        fetch: fetcher,
+        headers: { Authorization: `Bearer ${token}` },
+      },
+    },
+  );
+}
+
+function deadlineFetch(signal: AbortSignal): typeof fetch {
+  return (input, init) => fetch(input, {
+    ...init,
+    signal: init?.signal ? AbortSignal.any([signal, init.signal]) : signal,
+  });
+}
+
+export async function authenticateRequest(
+  request: Request,
+  signal?: AbortSignal,
+): Promise<AuthenticatedRequest | null> {
   const authorization = request.headers.get('authorization');
   const match = authorization?.match(/^Bearer\s+(\S+)$/iu);
   if (!match?.[1]) return null;
 
   try {
     const token = match[1];
-    const client = createClient(
-      requiredEnvironmentValue('SUPABASE_URL'),
-      requiredEnvironmentValue('SUPABASE_ANON_KEY'),
-      {
-        auth: { autoRefreshToken: false, persistSession: false },
-        global: { headers: { Authorization: `Bearer ${token}` } },
-      },
-    );
-    const { data, error } = await client.auth.getUser(token);
+    const authenticationClient = createUserClient(token, signal ? deadlineFetch(signal) : undefined);
+    const { data, error } = await authenticationClient.auth.getUser(token);
     if (error || !data.user) return null;
-    return { client, userId: data.user.id };
+    return { client: createUserClient(token), userId: data.user.id };
   } catch {
     return null;
   }

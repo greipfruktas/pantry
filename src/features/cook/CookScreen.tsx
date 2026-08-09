@@ -2,8 +2,10 @@ import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import type { IngredientInput } from '@/src/domain/ingredients';
+import { normalizeIngredientName } from '@/src/domain/ingredients';
 import type { GeneratedRecipe } from '@/src/domain/recipes';
 import { usePantry } from '@/src/features/pantry/use-pantry';
+import { PhotoInput } from '@/src/features/photo/PhotoInput';
 import { tokens } from '@/src/theme/tokens';
 import { AppButton } from '@/src/ui/Button';
 import { Screen } from '@/src/ui/Screen';
@@ -23,6 +25,22 @@ export interface CookDraft {
 export interface CookScreenProps {
   generate?: (draft: CookDraft) => Promise<GenerationResult>;
   onSubmit?: (draft: CookDraft) => void;
+}
+
+export function mergeConfirmedIngredients(
+  current: IngredientInput[],
+  confirmed: IngredientInput[],
+): IngredientInput[] {
+  const selectedNames = new Set(current.map(({ name }) => normalizeIngredientName(name)));
+  const additions: IngredientInput[] = [];
+  for (const ingredient of confirmed) {
+    const name = ingredient.name.trim();
+    const normalized = normalizeIngredientName(name);
+    if (!normalized || selectedNames.has(normalized)) continue;
+    selectedNames.add(normalized);
+    additions.push({ ...ingredient, name });
+  }
+  return [...current, ...additions];
 }
 
 async function defaultGenerate(draft: CookDraft): Promise<GenerationResult> {
@@ -81,6 +99,11 @@ export function CookScreen({ generate = defaultGenerate, onSubmit }: CookScreenP
         <AppText color="muted">Choose what you have and we’ll turn it into recipe ideas.</AppText>
       </View>
       <IngredientPicker ingredients={ingredients} onChange={setIngredients} pantryItems={items} />
+      <PhotoInput
+        onConfirmed={(confirmed) => setIngredients((current) => (
+          mergeConfirmedIngredients(current, confirmed)
+        ))}
+      />
       <GenerationSettings
         allowOptional={allowOptional}
         onAllowOptionalChange={setAllowOptional}

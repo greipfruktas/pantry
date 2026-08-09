@@ -6,7 +6,17 @@
     "scheme": "pantryrecipe",
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
-    "plugins": ["expo-router"],
+    "plugins": [
+      "expo-router",
+      [
+        "expo-image-picker",
+        {
+          "cameraPermission": "Allow Pantry Recipe to take a food photo for ingredient recognition.",
+          "microphonePermission": false,
+          "photosPermission": false
+        }
+      ]
+    ],
     "web": {
       "bundler": "metro"
     },

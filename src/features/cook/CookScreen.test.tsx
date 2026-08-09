@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react-native';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { PantryItem } from '@/src/features/pantry/pantry-repository';
-import { CookScreen, type CookDraft } from './CookScreen';
+import { CookScreen, type CookDraft, mergeConfirmedIngredients } from './CookScreen';
 
 const pantry = vi.hoisted(() => ({
   items: [{
@@ -57,6 +57,16 @@ describe('CookScreen', () => {
     expect(screen.getByRole('switch', { name: 'Allow optional ingredients' }).props.accessibilityState)
       .toEqual({ checked: false });
     expect(screen.queryByText('Take a photo')).toBeNull();
+  });
+
+  it('merges only confirmed photo ingredients without replacing existing ingredient details', () => {
+    expect(mergeConfirmedIngredients(
+      [{ amount: 2, name: 'Tomato' }],
+      [{ name: ' tomato ' }, { name: 'Basil' }],
+    )).toEqual([
+      { amount: 2, name: 'Tomato' },
+      { name: 'Basil' },
+    ]);
   });
 
   it('builds a CookDraft from free-text and pantry ingredients without changing pantry', () => {

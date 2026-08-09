@@ -1,0 +1,340 @@
+import assert from 'node:assert/strict';
+
+import { VisionAiProvider } from '../_shared/providers/vision-ai.ts';
+import { VisionProviderError, type VisionProvider } from '../_shared/providers/vision.ts';
+import {
+  createRecognizeIngredientsHandler,
+  type RecognitionRepository,
+} from './index.ts';
+
+type TestRegistrar = (name: string, test: () => void | Promise<void>) => void;
+const deno = (globalThis as typeof globalThis & { Deno?: { test: TestRegistrar } }).Deno;
+const testCase: TestRegistrar = deno?.test ?? ((name, test) => {
+  const vitestTest = (globalThis as typeof globalThis & { test: TestRegistrar }).test;
+  vitestTest(name, test);
+});
+
+const USER_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+const SCAN_ID = '11111111-1111-4111-8111-111111111111';
+const JPEG_BYTES = new Uint8Array([0xff, 0xd8, 0xff, 0xd9]);
+
+function request(storagePath = `${USER_ID}/scan.jpg`, authorization = 'Bearer test-token') {
+  return new Request('http://localhost/recognize-ingredients', {
+    body: JSON.stringify({ storagePath }),
+    headers: { authorization, 'content-type': 'application/json' },
+    method: 'POST',
+  });
+}
+
+function repository(overrides: Partial<RecognitionRepository> = {}): RecognitionRepository {
+  return {
+    completeScan: async () => undefined,
+    createScan: async () => ({ scanId: SCAN_ID }),
+    downloadImage: async () => JPEG_BYTES,
+    failScan: async () => undefined,
+    inspectImage: async () => ({ mimeType: 'image/jpeg', size: JPEG_BYTES.byteLength }),
+    ...overrides,
+  };
+}
+
+function provider(output: unknown = {
+  candidates: [{ confidence: 0.82, name: 'tomato' }],
+}): VisionProvider {
+  return { recognize: async () => output };
+}
+
+function handler(options: {
+  authenticated?: boolean;
+  provider?: VisionProvider;
+  repository?: RecognitionRepository;
+  timeoutMs?: number;
+} = {}) {
+  const selectedRepository = options.repository ?? repository();
+  return createRecognizeIngredientsHandler({
+    authenticate: async () => options.authenticated === false
+      ? null
+      : { client: {}, userId: USER_ID },
+    createRepository: () => selectedRepository,
+    provider: options.provider ?? provider(),
+    timeoutMs: options.timeoutMs,
+  });
+}
+
+async function errorCode(response: Response): Promise<string | undefined> {
+  const body = await response.json() as { error?: { code?: string } };
+  return body.error?.code;
+}
+
+testCase('requires authentication before inspecting storage or calling the provider', async () => {
+  let inspected = false;
+  let providerCalled = false;
+  const response = await handler({
+    authenticated: false,
+    provider: { recognize: async () => { providerCalled = true; } },
+    repository: repository({ inspectImage: async () => { inspected = true; return null; } }),
+  })(request());
+
+  assert.equal(response.status, 401);
+  assert.equal(await errorCode(response), 'AUTH_REQUIRED');
+  assert.equal(inspected, false);
+  assert.equal(providerCalled, false);
+});
+
+testCase('passes the handler deadline into authentication so its transport is cancelled', async () => {
+  let authenticationAborted = false;
+  const handle = createRecognizeIngredientsHandler({
+    authenticate: async (_request, signal) => await new Promise((_resolve, reject) => {
+      signal.addEventListener('abort', () => {
+        authenticationAborted = true;
+        reject(new DOMException('Aborted', 'AbortError'));
+      }, { once: true });
+    }),
+    createRepository: () => repository(),
+    provider: provider(),
+    timeoutMs: 5,
+  });
+
+  const response = await handle(request());
+
+  assert.equal(response.status, 503);
+  assert.equal(await errorCode(response), 'PROVIDER_UNAVAILABLE');
+  assert.equal(authenticationAborted, true);
+});
+
+testCase('rejects paths outside the authenticated owner folder before storage access', async () => {
+  let inspected = false;
+  const response = await handler({
+    repository: repository({ inspectImage: async () => { inspected = true; return null; } }),
+  })(request('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb/scan.jpg'));
+
+  assert.equal(response.status, 400);
+  assert.equal(await errorCode(response), 'INVALID_INPUT');
+  assert.equal(inspected, false);
+});
+
+testCase('rejects invalid MIME metadata and oversized stored images before downloading or provider access', async () => {
+  for (const metadata of [
+    { mimeType: 'text/plain', size: JPEG_BYTES.byteLength },
+    { mimeType: 'image/jpeg', size: 4_194_305 },
+  ]) {
+    let downloaded = false;
+    let providerCalled = false;
+    const response = await handler({
+      provider: { recognize: async () => { providerCalled = true; } },
+      repository: repository({
+        downloadImage: async () => { downloaded = true; return JPEG_BYTES; },
+        inspectImage: async () => metadata,
+      }),
+    })(request());
+
+    assert.equal(response.status, 400);
+    assert.equal(await errorCode(response), 'INVALID_INPUT');
+    assert.equal(downloaded, false);
+    assert.equal(providerCalled, false);
+  }
+});
+
+testCase('creates a tracked scan before inspection and marks invalid stored objects failed', async () => {
+  const events: string[] = [];
+  const response = await handler({
+    repository: repository({
+      createScan: async () => {
+        events.push('create');
+        return { scanId: SCAN_ID };
+      },
+      failScan: async () => { events.push('fail'); },
+      inspectImage: async () => {
+        events.push('inspect');
+        return { mimeType: 'text/plain', size: 4 };
+      },
+    }),
+  })(request());
+
+  assert.equal(response.status, 400);
+  assert.deepEqual(events, ['create', 'inspect', 'fail']);
+});
+
+testCase('marks a MIME-spoofed tracked scan failed without calling the provider', async () => {
+  let created = false;
+  let failed = false;
+  let providerCalled = false;
+  const response = await handler({
+    provider: { recognize: async () => { providerCalled = true; } },
+    repository: repository({
+      createScan: async () => { created = true; return { scanId: SCAN_ID }; },
+      downloadImage: async () => new TextEncoder().encode('not a jpeg'),
+      failScan: async () => { failed = true; },
+      inspectImage: async () => ({ mimeType: 'image/jpeg', size: 10 }),
+    }),
+  })(request());
+
+  assert.equal(response.status, 400);
+  assert.equal(created, true);
+  assert.equal(failed, true);
+  assert.equal(providerCalled, false);
+});
+
+testCase('persists validated editable candidates and keeps low-confidence results', async () => {
+  const events: string[] = [];
+  let persistedCandidates: unknown;
+  const response = await handler({
+    provider: {
+      recognize: async () => {
+        events.push('provider');
+        return {
+          candidates: [
+            { confidence: 0.82, name: ' Tomato ' },
+            { confidence: 0.7, name: 'tomato' },
+            { confidence: 0.21, name: 'Basil' },
+          ],
+          providerDebug: 'must not pass through',
+        };
+      },
+    },
+    repository: repository({
+      completeScan: async (_scanId, candidates) => {
+        events.push('complete');
+        persistedCandidates = candidates;
+      },
+      createScan: async () => {
+        events.push('create');
+        return { scanId: SCAN_ID };
+      },
+      downloadImage: async () => {
+        events.push('download');
+        return JPEG_BYTES;
+      },
+      inspectImage: async () => {
+        events.push('inspect');
+        return { mimeType: 'image/jpeg', size: JPEG_BYTES.byteLength };
+      },
+    }),
+  })(request());
+  const body = await response.json();
+
+  assert.equal(response.status, 200);
+  assert.deepEqual(body, {
+    candidates: [
+      { confidence: 0.82, name: 'Tomato' },
+      { confidence: 0.21, name: 'Basil' },
+    ],
+    scanId: SCAN_ID,
+  });
+  assert.deepEqual(persistedCandidates, (body as { candidates: unknown }).candidates);
+  assert.deepEqual(events, ['create', 'inspect', 'download', 'provider', 'complete']);
+});
+
+testCase('marks a created scan failed when provider output is invalid', async () => {
+  const failedIds: string[] = [];
+  const response = await handler({
+    provider: provider({ candidates: [{ confidence: 7, name: 'tomato' }] }),
+    repository: repository({ failScan: async (scanId) => { failedIds.push(scanId); } }),
+  })(request());
+
+  assert.equal(response.status, 503);
+  assert.equal(await errorCode(response), 'PROVIDER_UNAVAILABLE');
+  assert.deepEqual(failedIds, [SCAN_ID]);
+});
+
+testCase('bounds the full handler and fails a tracked scan when storage stalls', async () => {
+  const events: string[] = [];
+  const startedAt = Date.now();
+  const response = await handler({
+    repository: repository({
+      createScan: async () => {
+        events.push('create');
+        return { scanId: SCAN_ID };
+      },
+      failScan: async () => { events.push('fail'); },
+      inspectImage: async (_storagePath, signal) => {
+        events.push('inspect');
+        return await new Promise((resolve, reject) => {
+          const timer = setTimeout(
+            () => resolve({ mimeType: 'image/jpeg', size: JPEG_BYTES.byteLength }),
+            40,
+          );
+          signal.addEventListener('abort', () => {
+            clearTimeout(timer);
+            reject(new DOMException('Aborted', 'AbortError'));
+          }, { once: true });
+        });
+      },
+    }),
+    timeoutMs: 5,
+  })(request());
+
+  assert.equal(response.status, 503);
+  assert.equal(await errorCode(response), 'PROVIDER_UNAVAILABLE');
+  assert.ok(Date.now() - startedAt < 35);
+  assert.deepEqual(events, ['create', 'inspect', 'fail']);
+});
+
+testCase('vision adapter keeps credentials server-side and sends the validated image contract', async () => {
+  let seenRequest: Request | undefined;
+  const adapter = new VisionAiProvider({
+    apiKey: 'server-secret',
+    endpoint: 'https://vision.invalid/recognize',
+    fetcher: async (input, init) => {
+      seenRequest = new Request(input, init);
+      return Response.json({ candidates: [{ confidence: 0.8, name: 'tomato' }] });
+    },
+    model: 'vision-test',
+  });
+
+  const output = await adapter.recognize({ bytes: JPEG_BYTES, mimeType: 'image/jpeg' });
+
+  assert.deepEqual(output, { candidates: [{ confidence: 0.8, name: 'tomato' }] });
+  assert.equal(seenRequest?.headers.get('authorization'), 'Bearer server-secret');
+  assert.deepEqual(await seenRequest?.json(), {
+    image: { data: '/9j/2Q==', mimeType: 'image/jpeg' },
+    model: 'vision-test',
+    responseSchema: {
+      candidates: 'An array of ingredient names and confidence numbers from 0 to 1.',
+    },
+  });
+});
+
+testCase('vision adapter bounds successful provider responses and cancels overflow', async () => {
+  let aborted = false;
+  let cancelled = false;
+  const adapter = new VisionAiProvider({
+    apiKey: 'server-secret',
+    endpoint: 'https://vision.invalid/recognize',
+    fetcher: (async (_input, init) => {
+      init?.signal?.addEventListener('abort', () => { aborted = true; }, { once: true });
+      return new Response(new ReadableStream<Uint8Array>({
+        cancel() { cancelled = true; },
+        pull(controller) { controller.enqueue(new Uint8Array(64)); },
+      }));
+    }) as typeof fetch,
+    maxResponseBytes: 32,
+  });
+
+  await assert.rejects(
+    () => adapter.recognize({ bytes: JPEG_BYTES, mimeType: 'image/jpeg' }),
+    (error: unknown) => error instanceof VisionProviderError && error.code === 'INVALID_OUTPUT',
+  );
+  assert.equal(aborted, true);
+  assert.equal(cancelled, true);
+});
+
+testCase('vision adapter aborts provider requests at the configured deadline', async () => {
+  let aborted = false;
+  const adapter = new VisionAiProvider({
+    apiKey: 'server-secret',
+    endpoint: 'https://vision.invalid/recognize',
+    fetcher: ((_input, init) => new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => {
+        aborted = true;
+        reject(new DOMException('Aborted', 'AbortError'));
+      }, { once: true });
+    })) as typeof fetch,
+    timeoutMs: 5,
+  });
+
+  await assert.rejects(
+    () => adapter.recognize({ bytes: JPEG_BYTES, mimeType: 'image/jpeg' }),
+    (error: unknown) => error instanceof VisionProviderError && error.code === 'UNAVAILABLE',
+  );
+  assert.equal(aborted, true);
+});

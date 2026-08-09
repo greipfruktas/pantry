@@ -1,0 +1,42 @@
+appId: ${APP_ID}
+---
+# Precondition: the E2E environment uses deterministic recognition and recipe-provider fixtures.
+- launchApp
+- runFlow:
+    when:
+      visible: "Welcome back"
+    commands:
+      - tapOn: "Email"
+      - inputText: ${E2E_EMAIL}
+      - tapOn: "Password"
+      - inputText: ${E2E_PASSWORD}
+      - tapOn: "Sign in"
+- assertVisible: "What can we cook?"
+- tapOn: "Take a photo"
+- tapOn:
+    text: "Allow|While using the app"
+    optional: true
+- tapOn:
+    point: "50%,90%"
+- tapOn:
+    text: "Use Photo|Use photo|OK|Done"
+    optional: true
+- assertVisible: "Check the photo results"
+- tapOn: "Add another ingredient"
+- inputText: "Tomato"
+- tapOn: "Add Tomato to recognized ingredients"
+- tapOn: "Add another ingredient"
+- inputText: "Basil"
+- tapOn: "Add Basil to recognized ingredients"
+- assertVisible:
+    text: "Find recipes"
+    enabled: false
+- tapOn: "Use .* ingredients"
+- assertNotVisible: "Check the photo results"
+- assertVisible: "Remove Tomato"
+- assertVisible: "Remove Basil"
+- assertVisible:
+    text: "Find recipes"
+    enabled: true
+- tapOn: "Find recipes"
+- assertVisible: "Recipe suggestions"

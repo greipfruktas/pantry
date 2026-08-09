@@ -11,6 +11,7 @@ export default defineConfig({
       '@': dirname(fileURLToPath(import.meta.url)),
       'react-native': 'react-native-web',
     },
+    extensions: ['.web.tsx', '.web.ts', '.web.jsx', '.web.js', '.mjs', '.js', '.mts', '.ts', '.jsx', '.tsx', '.json'],
   },
   test: {
     deps: {
