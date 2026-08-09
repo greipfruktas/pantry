@@ -13,6 +13,10 @@ function deferred<T>() {
   return { promise, reject, resolve };
 }
 
+async function flushMicrotasks(): Promise<void> {
+  for (let index = 0; index < 10; index += 1) await Promise.resolve();
+}
+
 const client = vi.hoisted(() => ({
   getUser: vi.fn(),
   invoke: vi.fn(),
@@ -238,24 +242,70 @@ describe('uploadAndRecognizePhoto', () => {
     expect(client.remove).toHaveBeenCalledWith([path]);
   });
 
-  it('bounds stalled context.json work when a Functions response has no stream', async () => {
+  it('rejects an oversized declared no-stream error body before reading or parsing it', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(
       new Uint8Array([0xff, 0xd8, 0xff, 0xd9]),
       { status: 200 },
     )));
-    const context = new Response(null, { status: 503 });
-    const parseBody = vi.spyOn(context, 'json').mockReturnValue(new Promise(() => undefined));
+    const oversizedBody = JSON.stringify({ padding: 'x'.repeat(65_536) });
+    const oversizedBytes = new TextEncoder().encode(oversizedBody).byteLength;
+    const context = new Response(null, {
+      headers: { 'content-length': String(oversizedBytes) },
+      status: 503,
+    });
+    const readBody = vi.spyOn(context, 'text').mockResolvedValue(oversizedBody);
+    const parseJson = vi.spyOn(JSON, 'parse');
+    vi.spyOn(context, 'json').mockImplementation(async () => JSON.parse(await context.text()));
     client.invoke.mockResolvedValueOnce({ data: null, error: { context } });
 
-    const recognition = uploadAndRecognizePhoto(
-      { mimeType: 'image/jpeg', uri: 'file://resized.jpg' },
-      { timeoutMs: 25 },
-    );
+    try {
+      await expect(uploadAndRecognizePhoto(
+        { mimeType: 'image/jpeg', uri: 'file://resized.jpg' },
+        { timeoutMs: 25 },
+      )).rejects.toMatchObject({ code: 'PROVIDER_UNAVAILABLE' });
 
-    await expect(recognition).rejects.toMatchObject({ code: 'PROVIDER_UNAVAILABLE' });
-    expect(parseBody).toHaveBeenCalledTimes(1);
-    const [path] = client.upload.mock.calls[0];
-    expect(client.remove).toHaveBeenCalledWith([path]);
+      expect(oversizedBytes).toBeGreaterThan(65_536);
+      expect(readBody).not.toHaveBeenCalled();
+      expect(parseJson).not.toHaveBeenCalled();
+      const [path] = client.upload.mock.calls[0];
+      expect(client.remove).toHaveBeenCalledWith([path]);
+    } finally {
+      parseJson.mockRestore();
+    }
+  });
+
+  it('settles and cleans up a stalled no-stream body without parsing its late oversized result', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(
+      new Uint8Array([0xff, 0xd8, 0xff, 0xd9]),
+      { status: 200 },
+    )));
+    const lateBody = deferred<string>();
+    const oversizedBody = JSON.stringify({ padding: 'x'.repeat(65_536) });
+    const context = new Response(null, { status: 503 });
+    vi.spyOn(context, 'text').mockReturnValue(lateBody.promise);
+    const parseJson = vi.spyOn(JSON, 'parse');
+    vi.spyOn(context, 'json').mockImplementation(async () => JSON.parse(await context.text()));
+    client.invoke.mockResolvedValueOnce({ data: null, error: { context } });
+
+    try {
+      const recognition = uploadAndRecognizePhoto(
+        { mimeType: 'image/jpeg', uri: 'file://resized.jpg' },
+        { timeoutMs: 25 },
+      );
+
+      await expect(recognition).rejects.toMatchObject({ code: 'PROVIDER_UNAVAILABLE' });
+      const [path] = client.upload.mock.calls[0];
+      expect(client.remove).toHaveBeenCalledWith([path]);
+      expect(parseJson).not.toHaveBeenCalled();
+
+      lateBody.resolve(oversizedBody);
+      await flushMicrotasks();
+
+      expect(parseJson).not.toHaveBeenCalled();
+      expect(client.remove).toHaveBeenCalledTimes(1);
+    } finally {
+      parseJson.mockRestore();
+    }
   });
 
   it('aborts an in-flight attempt and removes its uploaded object', async () => {

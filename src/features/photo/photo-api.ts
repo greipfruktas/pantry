@@ -66,8 +66,39 @@ function extensionFor(mimeType: string): 'jpg' | 'png' {
   return mimeType === 'image/png' ? 'png' : 'jpg';
 }
 
+function declaredContentLength(context: Response): number | null {
+  const value = context.headers.get('content-length');
+  if (!value || !/^(?:0|[1-9][0-9]*)$/u.test(value)) return null;
+  const length = Number(value);
+  return Number.isSafeInteger(length) ? length : null;
+}
+
+function exceedsUtf8ByteLimit(value: string, limit: number): boolean {
+  let length = 0;
+  for (const character of value) {
+    const codePoint = character.codePointAt(0)!;
+    if (codePoint <= 0x7f) length += 1;
+    else if (codePoint <= 0x7ff) length += 2;
+    else if (codePoint <= 0xffff) length += 3;
+    else length += 4;
+    if (length > limit) return true;
+  }
+  return false;
+}
+
 async function parseResponseJson(context: Response, signal: AbortSignal): Promise<unknown> {
-  if (!context.body) return await context.json();
+  const contentLength = declaredContentLength(context);
+  if (contentLength !== null && contentLength > MAX_ERROR_PAYLOAD_BYTES) {
+    throw new Error('FUNCTION_ERROR_BODY_TOO_LARGE');
+  }
+  if (!context.body) {
+    const body = await context.text();
+    if (signal.aborted) throw new PhotoAttemptStoppedError();
+    if (exceedsUtf8ByteLimit(body, MAX_ERROR_PAYLOAD_BYTES)) {
+      throw new Error('FUNCTION_ERROR_BODY_TOO_LARGE');
+    }
+    return JSON.parse(body);
+  }
   const reader = context.body.getReader();
   const cancel = () => void reader.cancel().catch(() => undefined);
   const decoder = new TextDecoder();
