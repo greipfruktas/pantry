@@ -182,26 +182,28 @@ begin
   where stored.id = saved_recipe_id
     and stored.user_id = authenticated_user_id;
 
-  delete from public.user_recipe_ingredients
-  where user_recipe_id = saved_recipe_id
-    and user_id = authenticated_user_id;
+  if material_changed then
+    delete from public.user_recipe_ingredients
+    where user_recipe_id = saved_recipe_id
+      and user_id = authenticated_user_id;
 
-  insert into public.user_recipe_ingredients (
-    user_recipe_id,
-    position,
-    name,
-    amount,
-    unit,
-    classification
-  )
-  select
-    saved_recipe_id,
-    ingredient.ordinality - 1,
-    ingredient.value ->> 'name',
-    (ingredient.value ->> 'amount')::numeric,
-    ingredient.value ->> 'unit',
-    ingredient.value ->> 'classification'
-  from jsonb_array_elements(recipe -> 'ingredients') with ordinality as ingredient(value, ordinality);
+    insert into public.user_recipe_ingredients (
+      user_recipe_id,
+      position,
+      name,
+      amount,
+      unit,
+      classification
+    )
+    select
+      saved_recipe_id,
+      ingredient.ordinality - 1,
+      ingredient.value ->> 'name',
+      (ingredient.value ->> 'amount')::numeric,
+      ingredient.value ->> 'unit',
+      ingredient.value ->> 'classification'
+    from jsonb_array_elements(recipe -> 'ingredients') with ordinality as ingredient(value, ordinality);
+  end if;
 
   delete from public.user_recipe_steps
   where user_recipe_id = saved_recipe_id

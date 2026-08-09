@@ -23,4 +23,13 @@ describe('trusted recipe nutrition migration', () => {
     expect(migration).toContain('to service_role');
     expect(migration).toMatch(/revoke[\s\S]*?nutrition_calculations[\s\S]*?authenticated/iu);
   });
+
+  it('replaces ingredient rows only after a material graph change', () => {
+    expect(migration).toMatch(
+      /if material_changed then\s+delete from public\.user_recipe_ingredients[\s\S]*?insert into public\.user_recipe_ingredients[\s\S]*?end if;/iu,
+    );
+    expect(migration).not.toMatch(
+      /end if;\s+delete from public\.user_recipe_ingredients/iu,
+    );
+  });
 });

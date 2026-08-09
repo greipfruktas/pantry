@@ -67,7 +67,7 @@ grant execute on function tests.get_recipe_test_uid(text) to authenticated;
 
 begin;
 
-select plan(31);
+select plan(35);
 
 select tests.create_recipe_test_user('recipe-owner');
 select tests.create_recipe_test_user('recipe-other');
@@ -336,6 +336,62 @@ select is(
   ),
   'nutrition_provider',
   'trusted persistence records provider calculation provenance'
+);
+
+create temporary table nonmaterial_after_calculation as
+select public.update_user_recipe(
+  2,
+  (
+    public.get_user_recipe((select (recipe ->> 'id')::uuid from saved_recipe))
+    - array['sourceGeneratedRecipeId', 'version', 'cookedAt', 'isFavorite', 'nutrition']
+  ) || '{"title":"Confirmed tomato","notes":"Keep the match"}'::jsonb
+) as recipe;
+
+select is(
+  (select recipe -> 'nutrition' ->> 'status' from nonmaterial_after_calculation),
+  'confirmed',
+  'non-material edits after recalculation preserve confirmed totals'
+);
+
+select is(
+  (
+    select nutrition_match ->> 'sourceId'
+    from public.user_recipe_ingredients
+    where user_recipe_id = (select (recipe ->> 'id')::uuid from saved_recipe)
+  ),
+  'food-tomato',
+  'non-material edits preserve the identical ingredient match provenance'
+);
+
+create temporary table material_after_calculation as
+select public.update_user_recipe(
+  3,
+  (
+    select
+      (recipe - array['sourceGeneratedRecipeId', 'version', 'cookedAt', 'isFavorite', 'nutrition'])
+      || jsonb_build_object(
+        'ingredients', jsonb_build_array(jsonb_build_object(
+          'name', 'tomato', 'amount', 4, 'unit', 'each'
+        ))
+      )
+    from nonmaterial_after_calculation
+  )
+) as recipe;
+
+select is(
+  (select recipe -> 'nutrition' from material_after_calculation),
+  '{"status":"incomplete","totals":null,"perServing":null,"unmatched":[0]}'::jsonb,
+  'material edits after recalculation invalidate confirmed totals without inventing values'
+);
+
+select is(
+  (
+    select nutrition_match
+    from public.user_recipe_ingredients
+    where user_recipe_id = (select (recipe ->> 'id')::uuid from saved_recipe)
+  ),
+  null::jsonb,
+  'material edits after recalculation clear ingredient match provenance'
 );
 
 set local role service_role;

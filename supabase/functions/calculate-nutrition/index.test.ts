@@ -6,6 +6,7 @@ import { NutritionApiProvider } from '../_shared/providers/nutrition-api.ts';
 import {
   createCalculateNutritionHandler,
   SupabaseNutritionQuota,
+  SupabaseSavedRecipeNutritionStore,
   type NutritionQuota,
   type SavedRecipeNutritionStore,
 } from './index.ts';
@@ -307,6 +308,73 @@ testCase('production quota reserves the unique lookup count through the authenti
   assert.deepEqual(calls, [{
     args: { input_lookup_count: 3 },
     name: 'reserve_nutrition_lookups',
+  }]);
+});
+
+testCase('saved recipe store forwards exact provider matches only through trusted persistence', async () => {
+  const userCalls: Array<{ args: Record<string, unknown>; name: string }> = [];
+  const trustedCalls: Array<{ args: Record<string, unknown>; name: string }> = [];
+  const store = new SupabaseSavedRecipeNutritionStore(
+    {
+      rpc: async (name, args) => {
+        userCalls.push({ args, name });
+        return {
+          data: {
+            ingredients: [{ amount: 2, name: 'tomato', unit: 'each' }],
+            servings: 2,
+            version: 4,
+          },
+          error: null,
+        };
+      },
+    },
+    {
+      rpc: async (name, args) => {
+        trustedCalls.push({ args, name });
+        return { data: true, error: null };
+      },
+    },
+    'user-1',
+  );
+  const match = {
+    grams: 200,
+    nutrients: { calories: 40, protein: 2, carbohydrates: 8, fat: 0 },
+    sourceId: 'food-tomato',
+    sourceName: 'Tomato',
+  };
+  const nutrition = {
+    status: 'confirmed' as const,
+    totals: { calories: 40, protein: 2, carbohydrates: 8, fat: 0 },
+    perServing: { calories: 20, protein: 1, carbohydrates: 4, fat: 0 },
+    unmatched: [] as [],
+  };
+
+  assert.deepEqual(await store.load('11111111-1111-4111-8111-111111111111'), {
+    ingredients: [{ amount: 2, name: 'tomato', unit: 'each' }],
+    servings: 2,
+    version: 4,
+  });
+  assert.equal(await store.persist({
+    expectedVersion: 4,
+    matches: [match],
+    nutrition,
+    recipeId: '11111111-1111-4111-8111-111111111111',
+    userId: 'user-1',
+  }), true);
+
+  assert.deepEqual(userCalls, [{
+    args: { recipe_id: '11111111-1111-4111-8111-111111111111' },
+    name: 'get_user_recipe',
+  }]);
+  assert.deepEqual(trustedCalls, [{
+    args: {
+      expected_version: 4,
+      nutrition,
+      nutrition_matches: [match],
+      owner_id: 'user-1',
+      recipe_id: '11111111-1111-4111-8111-111111111111',
+    },
+    name: 'persist_recipe_nutrition',
   }]);
 });
 

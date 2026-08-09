@@ -84,6 +84,35 @@ describe('recipe repository', () => {
     expect(supabase.rpc).toHaveBeenCalledWith('get_user_recipe', { recipe_id: updated.id });
   });
 
+  it('keeps trusted confirmed nutrition server-owned across a following non-material edit', async () => {
+    const confirmed = savedRecipe({
+      nutrition: {
+        status: 'confirmed',
+        totals: { calories: 100, protein: 5, carbohydrates: 10, fat: 2 },
+        perServing: { calories: 50, protein: 2.5, carbohydrates: 5, fat: 1 },
+        unmatched: [],
+      },
+      version: 4,
+    });
+    const renamed = { ...confirmed, notes: 'Keep the provider match.', title: 'Renamed', version: 5 };
+    vi.mocked(supabase.functions.invoke).mockResolvedValue({
+      data: confirmed.nutrition,
+      error: null,
+    } as never);
+    vi.mocked(supabase.rpc)
+      .mockResolvedValueOnce({ data: confirmed, error: null } as never)
+      .mockResolvedValueOnce({ data: renamed, error: null } as never);
+
+    const recalculated = await recalculateUserRecipeNutrition(confirmed.id, 4);
+    await expect(updateUserRecipe({ ...recalculated, notes: renamed.notes, title: renamed.title }, 4))
+      .resolves.toEqual(renamed);
+
+    expect(supabase.rpc).toHaveBeenNthCalledWith(2, 'update_user_recipe', {
+      expected_version: 4,
+      recipe: expect.not.objectContaining({ nutrition: expect.anything() }),
+    });
+  });
+
   it('normalizes every stale update failure to the stable RECIPE_CONFLICT code', async () => {
     vi.mocked(supabase.rpc).mockResolvedValue({
       data: null,
