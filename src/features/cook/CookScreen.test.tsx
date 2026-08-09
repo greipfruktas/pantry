@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { PantryItem } from '@/src/features/pantry/pantry-repository';
@@ -17,6 +17,18 @@ const pantry = vi.hoisted(() => ({
     updated_at: '2026-08-07T08:00:00.000Z',
   }] as PantryItem[],
 }));
+
+const drafts = vi.hoisted(() => ({
+  clearDraft: vi.fn(),
+  loadDraft: vi.fn(),
+  saveDraft: vi.fn(),
+}));
+
+vi.mock('@/src/features/auth/AuthProvider', () => ({
+  useAuth: () => ({ user: { id: 'user-1' } }),
+}));
+
+vi.mock('@/src/lib/persisted-drafts', () => drafts);
 
 vi.mock('@/src/features/pantry/use-pantry', () => ({
   usePantry: () => ({ items: pantry.items, loading: false }),
@@ -38,6 +50,10 @@ vi.mock('react-native-safe-area-context', () => ({ SafeAreaView: 'SafeAreaView' 
 
 describe('CookScreen', () => {
   beforeEach(() => {
+    vi.clearAllMocks();
+    drafts.clearDraft.mockResolvedValue(undefined);
+    drafts.loadDraft.mockResolvedValue(null);
+    drafts.saveDraft.mockResolvedValue(undefined);
     pantry.items = [{
       id: 'pantry-tomato',
       user_id: 'user-1',
@@ -51,8 +67,9 @@ describe('CookScreen', () => {
     }];
   });
 
-  it('starts with one serving and optional additions off', () => {
+  it('starts with one serving and optional additions off', async () => {
     render(<CookScreen />);
+    await waitFor(() => expect(drafts.loadDraft).toHaveBeenCalled());
     expect(screen.getByLabelText('Servings').props.value).toBe('1');
     expect(screen.getByRole('switch', { name: 'Allow optional ingredients' }).props.accessibilityState)
       .toEqual({ checked: false });
@@ -69,9 +86,10 @@ describe('CookScreen', () => {
     ]);
   });
 
-  it('builds a CookDraft from free-text and pantry ingredients without changing pantry', () => {
+  it('builds a CookDraft from free-text and pantry ingredients without changing pantry', async () => {
     const onSubmit = vi.fn<(draft: CookDraft) => void>();
     render(<CookScreen onSubmit={onSubmit} />);
+    await waitFor(() => expect(drafts.loadDraft).toHaveBeenCalled());
 
     fireEvent.changeText(screen.getByLabelText('Add ingredient'), '  Basil  ');
     fireEvent.press(screen.getByLabelText('Add Basil'));
@@ -91,8 +109,9 @@ describe('CookScreen', () => {
     expect(screen.getByText('No cooked recipes yet.')).toBeTruthy();
   });
 
-  it('does not add duplicate ingredients with equivalent normalized names', () => {
+  it('does not add duplicate ingredients with equivalent normalized names', async () => {
     render(<CookScreen />);
+    await waitFor(() => expect(drafts.loadDraft).toHaveBeenCalled());
     fireEvent.changeText(screen.getByLabelText('Add ingredient'), ' tomato ');
     fireEvent.press(screen.getByLabelText('Add tomato'));
 
@@ -100,7 +119,7 @@ describe('CookScreen', () => {
     expect(screen.getAllByText('tomato')).toHaveLength(1);
   });
 
-  it('uses a pantry canonical name for draft identity while showing its user label', () => {
+  it('uses a pantry canonical name for draft identity while showing its user label', async () => {
     const onSubmit = vi.fn<(draft: CookDraft) => void>();
     pantry.items = [{
       id: 'pantry-coriander',
@@ -114,6 +133,7 @@ describe('CookScreen', () => {
       updated_at: '2026-08-07T08:00:00.000Z',
     }];
     render(<CookScreen onSubmit={onSubmit} />);
+    await waitFor(() => expect(drafts.loadDraft).toHaveBeenCalled());
 
     fireEvent.press(screen.getByLabelText('Use Coriander from pantry'));
     expect(screen.getByText('Cilantro')).toBeTruthy();
@@ -126,5 +146,71 @@ describe('CookScreen', () => {
     expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({
       ingredients: [{ name: 'Coriander' }],
     }));
+  });
+
+  it('restores the authenticated user generation draft before editing', async () => {
+    drafts.loadDraft.mockResolvedValue({
+      allowOptional: true,
+      dietaryOverrideIds: [],
+      ingredients: [{ name: 'Egg' }],
+      servings: 2,
+    });
+
+    render(<CookScreen />);
+
+    await waitFor(() => expect(screen.getByLabelText('Servings').props.value).toBe('2'));
+    expect(screen.getByLabelText('Remove Egg')).toBeTruthy();
+    expect(screen.getByRole('switch', { name: 'Allow optional ingredients' }).props.accessibilityState)
+      .toEqual({ checked: true });
+    expect(drafts.loadDraft).toHaveBeenCalledWith('cook', 'user-1');
+  });
+
+  it('keeps a failed generation draft and clears it only after a successful retry', async () => {
+    const generate = vi.fn()
+      .mockRejectedValueOnce(Object.assign(new Error('raw provider details'), { code: 'PROVIDER_UNAVAILABLE' }))
+      .mockResolvedValueOnce({ recipes: [], requestId: 'request-1' });
+    render(<CookScreen generate={generate} />);
+    await waitFor(() => expect(drafts.loadDraft).toHaveBeenCalled());
+
+    fireEvent.changeText(screen.getByLabelText('Add ingredient'), 'Egg');
+    fireEvent.press(screen.getByLabelText('Add Egg'));
+    fireEvent.changeText(screen.getByLabelText('Servings'), '2');
+    fireEvent.press(screen.getByLabelText('Find recipes'));
+
+    expect(await screen.findByText('Service unavailable')).toBeTruthy();
+    expect(screen.getByLabelText('Remove Egg')).toBeTruthy();
+    expect(drafts.clearDraft).not.toHaveBeenCalled();
+    fireEvent.press(screen.getByLabelText('Try again'));
+
+    await waitFor(() => expect(generate).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(drafts.clearDraft).toHaveBeenCalledWith('cook', 'user-1'));
+    expect(generate).toHaveBeenLastCalledWith(expect.objectContaining({
+      ingredients: [{ name: 'Egg' }],
+      servings: 2,
+    }));
+  });
+
+  it('does not clear edits made while a successful generation is still pending', async () => {
+    let finishGeneration!: (value: { recipes: []; requestId: string }) => void;
+    const generate = vi.fn(() => new Promise<{ recipes: []; requestId: string }>((resolve) => {
+      finishGeneration = resolve;
+    }));
+    render(<CookScreen generate={generate} />);
+    await waitFor(() => expect(drafts.loadDraft).toHaveBeenCalled());
+
+    fireEvent.changeText(screen.getByLabelText('Add ingredient'), 'Egg');
+    fireEvent.press(screen.getByLabelText('Add Egg'));
+    fireEvent.press(screen.getByLabelText('Find recipes'));
+    await waitFor(() => expect(generate).toHaveBeenCalledTimes(1));
+    fireEvent.changeText(screen.getByLabelText('Add ingredient'), 'Basil');
+    fireEvent.press(screen.getByLabelText('Add Basil'));
+    await act(async () => finishGeneration({ recipes: [], requestId: 'request-1' }));
+
+    expect(drafts.clearDraft).not.toHaveBeenCalled();
+    await waitFor(() => expect(drafts.saveDraft).toHaveBeenLastCalledWith(
+      'cook',
+      expect.objectContaining({ ingredients: [{ name: 'Egg' }, { name: 'Basil' }] }),
+      'user-1',
+    ));
   });
 });

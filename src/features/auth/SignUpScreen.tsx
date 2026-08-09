@@ -4,6 +4,7 @@ import { StyleSheet, TextInput } from 'react-native';
 import { supabase } from '@/src/lib/supabase';
 import { tokens } from '@/src/theme/tokens';
 import { AppButton } from '@/src/ui/Button';
+import { ErrorState } from '@/src/ui/ErrorState';
 import { Screen } from '@/src/ui/Screen';
 import { AppText } from '@/src/ui/Text';
 
@@ -16,26 +17,24 @@ export function SignUpScreen({ onShowSignIn }: SignUpScreenProps) {
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
-  const [isError, setIsError] = useState(false);
+  const [serverError, setServerError] = useState<unknown>(null);
 
   async function signUp() {
     setSubmitting(true);
     setMessage(null);
+    setServerError(null);
     try {
       const { data, error } = await supabase.auth.signUp({
         email: email.trim(),
         password,
       });
       if (error) {
-        setIsError(true);
-        setMessage(error.message);
+        setServerError(error);
       } else if (!data.session) {
-        setIsError(false);
         setMessage('Check your email to confirm your account.');
       }
     } catch (error) {
-      setIsError(true);
-      setMessage(error instanceof Error ? error.message : 'Unable to create your account.');
+      setServerError(error);
     } finally {
       setSubmitting(false);
     }
@@ -43,7 +42,7 @@ export function SignUpScreen({ onShowSignIn }: SignUpScreenProps) {
 
   return (
     <Screen contentContainerStyle={styles.content}>
-      <AppText variant="title">Create your account</AppText>
+      <AppText accessibilityRole="header" variant="title">Create your account</AppText>
       <AppText color="muted">Save your pantry and recipes across devices.</AppText>
       <AppText variant="label">Email</AppText>
       <TextInput
@@ -66,13 +65,9 @@ export function SignUpScreen({ onShowSignIn }: SignUpScreenProps) {
         style={styles.input}
         value={password}
       />
-      {message ? (
-        <AppText
-          accessibilityLiveRegion={isError ? undefined : 'polite'}
-          accessibilityRole={isError ? 'alert' : undefined}
-        >
-          {message}
-        </AppText>
+      {message ? <AppText accessibilityLiveRegion="polite">{message}</AppText> : null}
+      {serverError ? (
+        <ErrorState error={serverError} onRetry={() => void signUp()} retrying={submitting} />
       ) : null}
       <AppButton
         accessibilityLabel="Sign up"

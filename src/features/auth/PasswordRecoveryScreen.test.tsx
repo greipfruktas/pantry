@@ -64,4 +64,26 @@ describe('PasswordRecoveryScreen', () => {
     fireEvent.press(screen.getByLabelText('Back to sign in'));
     expect(onBackToSignIn).toHaveBeenCalledTimes(1);
   });
+
+  it('retains matching passwords and retries a stable server failure', async () => {
+    updateUser.mockResolvedValue({
+      data: { user: null },
+      error: { message: 'private provider rate-limit detail', status: 429 } as never,
+    });
+    const onComplete = vi.fn();
+    render(<PasswordRecoveryScreen onComplete={onComplete} />);
+
+    fireEvent.changeText(screen.getByLabelText('New password'), 'new-secret-phrase');
+    fireEvent.changeText(screen.getByLabelText('Confirm new password'), 'new-secret-phrase');
+    fireEvent.press(screen.getByLabelText('Save new password'));
+
+    expect(await screen.findByText('Too many requests')).toBeTruthy();
+    expect(screen.queryByText(/private provider/u)).toBeNull();
+    expect(screen.getByLabelText('New password').props.value).toBe('new-secret-phrase');
+    updateUser.mockResolvedValue({ data: { user: {} as never }, error: null });
+    fireEvent.press(screen.getByLabelText('Try again'));
+
+    await waitFor(() => expect(onComplete).toHaveBeenCalledTimes(1));
+    expect(updateUser).toHaveBeenCalledTimes(2);
+  });
 });

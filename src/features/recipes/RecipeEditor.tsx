@@ -10,6 +10,7 @@ import {
 
 import type { IngredientInput } from '@/src/domain/ingredients';
 import type { UserRecipe } from '@/src/domain/recipes';
+import { clearDraft, loadDraft, saveDraft } from '@/src/lib/persisted-drafts';
 import { NutritionPanel } from './NutritionPanel';
 import { tokens } from '@/src/theme/tokens';
 import { AppButton } from '@/src/ui/Button';
@@ -31,7 +32,39 @@ export interface RecipeEditorProps {
   onRecalculateNutrition?: (recipeId: string, version: number) => Promise<UserRecipe>;
   onReload?: () => Promise<UserRecipe>;
   onSave: (recipe: UserRecipe, version: number) => Promise<UserRecipe>;
+  ownerId?: string;
   recipe: UserRecipe;
+}
+
+interface RecipeEditDraft {
+  baseVersion: number;
+  ingredients: IngredientDraft[];
+  notes: string;
+  recipeId: string;
+  servings: string;
+  steps: string[];
+  title: string;
+}
+
+function isRecipeEditDraft(value: unknown, recipeId: string): value is RecipeEditDraft {
+  if (typeof value !== 'object' || value === null) return false;
+  const draft = value as Partial<RecipeEditDraft>;
+  return draft.recipeId === recipeId
+    && Number.isSafeInteger(draft.baseVersion)
+    && Number(draft.baseVersion) >= 0
+    && typeof draft.notes === 'string'
+    && typeof draft.servings === 'string'
+    && typeof draft.title === 'string'
+    && Array.isArray(draft.steps)
+    && draft.steps.every((step) => typeof step === 'string')
+    && Array.isArray(draft.ingredients)
+    && draft.ingredients.every((ingredient) => (
+      typeof ingredient === 'object'
+      && ingredient !== null
+      && typeof ingredient.amount === 'string'
+      && typeof ingredient.name === 'string'
+      && typeof ingredient.unit === 'string'
+    ));
 }
 
 function ingredientDrafts(ingredients: IngredientInput[]): IngredientDraft[] {
@@ -76,6 +109,7 @@ export function RecipeEditor({
   onRecalculateNutrition,
   onReload,
   onSave,
+  ownerId,
   recipe,
 }: RecipeEditorProps) {
   const [persisted, setPersisted] = useState(recipe);
@@ -93,9 +127,11 @@ export function RecipeEditor({
   const [reloading, setReloading] = useState(false);
   const [recalculating, setRecalculating] = useState(false);
   const [nutritionRetryNeeded, setNutritionRetryNeeded] = useState(false);
+  const [draftReady, setDraftReady] = useState(!ownerId);
   const draftRevisionRef = useRef(0);
   const savingRef = useRef(false);
   const conflictButtonRef = useRef<View>(null);
+  const draftName = `recipe:${recipe.id}`;
 
   function markDraftChanged() {
     draftRevisionRef.current += 1;
@@ -125,6 +161,44 @@ export function RecipeEditor({
       ? { ...current, cookedAt: recipe.cookedAt, isFavorite: recipe.isFavorite }
       : recipe);
   }, [recipe.cookedAt, recipe.id, recipe.isFavorite, recipe.version]);
+
+  useEffect(() => {
+    let active = true;
+    if (!ownerId) {
+      setDraftReady(true);
+      return () => { active = false; };
+    }
+    setDraftReady(false);
+    void loadDraft<unknown>(draftName, ownerId).then((stored) => {
+      if (!active || !isRecipeEditDraft(stored, recipe.id)) return;
+      setPersisted({ ...recipe, version: stored.baseVersion });
+      setTitle(stored.title);
+      setServings(stored.servings);
+      setIngredients(stored.ingredients);
+      setSteps(stored.steps);
+      setNotes(stored.notes);
+      draftRevisionRef.current = 1;
+    }).catch(() => undefined).finally(() => {
+      if (active) setDraftReady(true);
+    });
+    return () => { active = false; };
+  }, [draftName, ownerId, recipe.id]);
+
+  useEffect(() => {
+    if (!draftReady || !ownerId || draftRevisionRef.current === 0) return;
+    const timeout = setTimeout(() => {
+      void saveDraft(draftName, {
+        baseVersion: persisted.version,
+        ingredients,
+        notes,
+        recipeId: recipe.id,
+        servings,
+        steps,
+        title,
+      }, ownerId).catch(() => undefined);
+    }, 150);
+    return () => clearTimeout(timeout);
+  }, [draftName, draftReady, ingredients, notes, ownerId, persisted.version, recipe.id, servings, steps, title]);
 
   useEffect(() => {
     if (!conflicted) return;
@@ -197,7 +271,10 @@ export function RecipeEditor({
           setPersisted(finalRecipe);
           setNutritionRetryNeeded(false);
         } catch {
-          if (draftRevisionRef.current === submittedRevision) replaceDraft(updated);
+          if (draftRevisionRef.current === submittedRevision) {
+            replaceDraft(updated);
+            if (ownerId) await clearDraft(draftName, ownerId).catch(() => undefined);
+          }
           setError('Changes saved, but nutrition recalculation failed. Save again to retry.');
           setNutritionRetryNeeded(true);
           setStatus(null);
@@ -209,6 +286,9 @@ export function RecipeEditor({
 
       const hasNewerEdits = draftRevisionRef.current !== submittedRevision;
       if (!hasNewerEdits) replaceDraft(finalRecipe);
+      if (!hasNewerEdits && ownerId) {
+        await clearDraft(draftName, ownerId).catch(() => undefined);
+      }
       if (hasNewerEdits) {
         setStatus('Changes saved. Newer edits are still unsaved.');
       } else if (shouldRecalculate) {
@@ -237,6 +317,7 @@ export function RecipeEditor({
     try {
       const latest = await onReload();
       replaceDraft(latest);
+      if (ownerId) await clearDraft(draftName, ownerId).catch(() => undefined);
       setNutritionRetryNeeded(false);
       setConflicted(false);
       setStatus('Latest version loaded.');

@@ -68,7 +68,7 @@ export function PhotoConfirmationScreen({
   return (
     <View accessibilityLabel="Review recognized ingredients" style={styles.card}>
       <View style={styles.header}>
-        <AppText variant="label">Check the photo results</AppText>
+        <AppText accessibilityRole="header" variant="label">Check the photo results</AppText>
         <AppText color="muted">
           Rename, remove, or add anything we missed. Nothing is added until you confirm.
         </AppText>

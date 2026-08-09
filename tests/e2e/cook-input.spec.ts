@@ -26,6 +26,9 @@ test.beforeEach(async ({ context, page }) => {
     window.localStorage.setItem('sb-127-auth-token', JSON.stringify(storedSession));
   }, session);
   await page.route('**/rest/v1/pantry_items**', async (route) => {
+    expect(route.request().method()).toBe('GET');
+    const url = new URL(route.request().url());
+    expect(url.searchParams.get('user_id')).toBe(`eq.${session.user.id}`);
     await route.fulfill({
       contentType: 'application/json',
       headers: { 'content-range': '0-0/*' },

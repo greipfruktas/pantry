@@ -12,7 +12,8 @@ import {
 import { tokens } from '../theme/tokens';
 import { AppText } from './Text';
 
-export interface AppButtonProps extends Omit<PressableProps, 'children' | 'style'> {
+export interface AppButtonProps extends Omit<PressableProps, 'accessibilityLabel' | 'children' | 'style'> {
+  accessibilityLabel: string;
   children: ReactNode;
   loading?: boolean;
   style?: StyleProp<ViewStyle>;

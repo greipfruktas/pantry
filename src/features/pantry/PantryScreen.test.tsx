@@ -1,7 +1,17 @@
-import { render, screen } from '@testing-library/react-native';
+import { act, render, screen } from '@testing-library/react-native';
 import { expect, it, vi } from 'vitest';
 
 import { PantryScreen } from './PantryScreen';
+
+vi.mock('@/src/features/auth/AuthProvider', () => ({
+  useAuth: () => ({ user: { id: 'user-1' } }),
+}));
+
+vi.mock('@/src/lib/persisted-drafts', () => ({
+  clearDraft: vi.fn().mockResolvedValue(undefined),
+  loadDraft: vi.fn().mockResolvedValue(null),
+  saveDraft: vi.fn().mockResolvedValue(undefined),
+}));
 
 vi.mock('./use-pantry', () => ({
   isPendingPantryItem: (item: { pending?: boolean }) => item.pending === true,
@@ -34,8 +44,9 @@ vi.mock('react-native', async (importOriginal) => {
 
 vi.mock('react-native-safe-area-context', () => ({ SafeAreaView: 'SafeAreaView' }));
 
-it('does not expose edit or remove actions for a pending create row', () => {
+it('does not expose edit or remove actions for a pending create row', async () => {
   render(<PantryScreen />);
+  await act(async () => undefined);
 
   expect(screen.getByText('Saving…')).toBeTruthy();
   expect(screen.queryByLabelText('Edit Basil')).toBeNull();

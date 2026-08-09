@@ -93,10 +93,10 @@ describe('SignInScreen', () => {
     });
   });
 
-  it('shows the authentication error returned by Supabase', async () => {
+  it('keeps credentials and retries with stable copy without exposing the Supabase message', async () => {
     signInWithPassword.mockResolvedValue({
       data: { session: null, user: null },
-      error: { message: 'Invalid login credentials' } as never,
+      error: { code: 'invalid_credentials', message: 'provider detail: invalid login credentials' } as never,
     });
     render(<SignInScreen onShowSignUp={vi.fn()} />);
 
@@ -104,7 +104,22 @@ describe('SignInScreen', () => {
     fireEvent.changeText(screen.getByLabelText('Password'), 'wrong-password');
     fireEvent.press(screen.getByLabelText('Sign in'));
 
-    expect(await screen.findByText('Invalid login credentials')).toBeTruthy();
+    expect(await screen.findByText('Check your details')).toBeTruthy();
+    expect(screen.queryByText(/provider detail/u)).toBeNull();
+    expect(screen.getByLabelText('Email').props.value).toBe('cook@example.com');
+    expect(screen.getByLabelText('Password').props.value).toBe('wrong-password');
+
+    signInWithPassword.mockResolvedValue({
+      data: { session: authenticatedSession, user: authenticatedUser },
+      error: null,
+    });
+    fireEvent.press(screen.getByLabelText('Try again'));
+
+    await waitFor(() => expect(signInWithPassword).toHaveBeenCalledTimes(2));
+    expect(signInWithPassword).toHaveBeenLastCalledWith({
+      email: 'cook@example.com',
+      password: 'wrong-password',
+    });
   });
 
   it('sends a reset link to the entered email and confirms it', async () => {

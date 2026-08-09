@@ -1,9 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Switch, TextInput, View } from 'react-native';
 
 import { normalizeIngredientName } from '@/src/domain/ingredients';
+import { clearDraft, loadDraft, saveDraft } from '@/src/lib/persisted-drafts';
 import { tokens } from '@/src/theme/tokens';
 import { AppButton } from '@/src/ui/Button';
+import { ErrorState } from '@/src/ui/ErrorState';
 import { AppText } from '@/src/ui/Text';
 import type { ProfileRestrictions } from './profile-repository';
 
@@ -17,22 +19,97 @@ const DIETARY_PREFERENCES = [
 ];
 
 export interface RestrictionFormProps {
+  draftName?: string;
   initialValue: ProfileRestrictions;
   onSave: (restrictions: ProfileRestrictions) => Promise<void>;
+  ownerId?: string;
   saving: boolean;
+}
+
+interface RestrictionDraft extends ProfileRestrictions {
+  customAllergy?: string;
+}
+
+function isRestrictionDraft(value: unknown): value is RestrictionDraft {
+  if (typeof value !== 'object' || value === null) return false;
+  const draft = value as Partial<RestrictionDraft>;
+  return Array.isArray(draft.allergens)
+    && draft.allergens.every((allergen) => typeof allergen === 'string')
+    && Array.isArray(draft.dietaryPreferences)
+    && draft.dietaryPreferences.every((preference) => typeof preference === 'string')
+    && (draft.customAllergy === undefined || typeof draft.customAllergy === 'string');
 }
 
 function allergyLabel(allergen: string) {
   return `${allergen} allergy`;
 }
 
-export function RestrictionForm({ initialValue, onSave, saving }: RestrictionFormProps) {
+export function RestrictionForm({
+  draftName,
+  initialValue,
+  onSave,
+  ownerId,
+  saving,
+}: RestrictionFormProps) {
   const [allergens, setAllergens] = useState(() => new Set(initialValue.allergens));
   const [dietaryPreferences, setDietaryPreferences] = useState(() => new Set(initialValue.dietaryPreferences));
   const [customAllergy, setCustomAllergy] = useState('');
   const [addFocused, setAddFocused] = useState(false);
+  const [submitError, setSubmitError] = useState<unknown>(null);
+  const [draftReady, setDraftReady] = useState(!draftName || !ownerId);
+  const draftRevision = useRef(0);
+
+  useEffect(() => {
+    let active = true;
+    if (!draftName || !ownerId) {
+      setDraftReady(true);
+      return () => { active = false; };
+    }
+    setDraftReady(false);
+    draftRevision.current = 0;
+    void loadDraft<unknown>(draftName, ownerId).then((stored) => {
+      if (!active || draftRevision.current !== 0 || !isRestrictionDraft(stored)) return;
+      setAllergens(new Set(stored.allergens));
+      setDietaryPreferences(new Set(stored.dietaryPreferences));
+      setCustomAllergy(stored.customAllergy ?? '');
+    }).catch(() => undefined).finally(() => {
+      if (active) setDraftReady(true);
+    });
+    return () => { active = false; };
+  }, [draftName, ownerId]);
+
+  useEffect(() => {
+    if (!draftReady || !draftName || !ownerId || draftRevision.current === 0) return;
+    const timeout = setTimeout(() => {
+      void saveDraft(draftName, {
+        allergens: [...allergens],
+        customAllergy,
+        dietaryPreferences: [...dietaryPreferences],
+      }, ownerId).catch(() => undefined);
+    }, 150);
+    return () => clearTimeout(timeout);
+  }, [allergens, customAllergy, dietaryPreferences, draftName, draftReady, ownerId]);
+
+  async function submit() {
+    const submittedRevision = draftRevision.current;
+    const restrictions = {
+      allergens: [...allergens],
+      dietaryPreferences: [...dietaryPreferences],
+    };
+    setSubmitError(null);
+    try {
+      await onSave(restrictions);
+      if (draftRevision.current === submittedRevision) {
+        draftRevision.current = 0;
+        if (draftName && ownerId) await clearDraft(draftName, ownerId).catch(() => undefined);
+      }
+    } catch (error) {
+      setSubmitError(error);
+    }
+  }
 
   function toggleAllergy(allergen: string) {
+    draftRevision.current += 1;
     const normalized = normalizeIngredientName(allergen);
     setAllergens((current) => {
       const next = new Set(current);
@@ -43,6 +120,7 @@ export function RestrictionForm({ initialValue, onSave, saving }: RestrictionFor
   }
 
   function toggleDietaryPreference(preference: string) {
+    draftRevision.current += 1;
     setDietaryPreferences((current) => {
       const next = new Set(current);
       if (next.has(preference)) next.delete(preference);
@@ -54,6 +132,7 @@ export function RestrictionForm({ initialValue, onSave, saving }: RestrictionFor
   function addCustomAllergy() {
     const normalized = normalizeIngredientName(customAllergy);
     if (!normalized) return;
+    draftRevision.current += 1;
     setAllergens((current) => new Set(current).add(normalized));
     setCustomAllergy('');
   }
@@ -80,7 +159,10 @@ export function RestrictionForm({ initialValue, onSave, saving }: RestrictionFor
         <View style={styles.customRow}>
           <TextInput
             accessibilityLabel="Custom allergy"
-            onChangeText={setCustomAllergy}
+            onChangeText={(value) => {
+              draftRevision.current += 1;
+              setCustomAllergy(value);
+            }}
             onSubmitEditing={addCustomAllergy}
             placeholder="Add another allergy"
             placeholderTextColor={tokens.colors.textMuted}
@@ -121,13 +203,11 @@ export function RestrictionForm({ initialValue, onSave, saving }: RestrictionFor
       <AppButton
         accessibilityLabel="Save restrictions"
         loading={saving}
-        onPress={() => void onSave({
-          allergens: [...allergens],
-          dietaryPreferences: [...dietaryPreferences],
-        })}
+        onPress={() => void submit()}
       >
         Save restrictions
       </AppButton>
+      {submitError ? <ErrorState error={submitError} onRetry={() => void submit()} retrying={saving} /> : null}
     </View>
   );
 }

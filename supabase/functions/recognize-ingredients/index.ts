@@ -152,7 +152,8 @@ function validatedCandidates(output: unknown): RecognitionCandidate[] {
   const unique = new Map<string, RecognitionCandidate>();
   for (const candidate of parsed.data.candidates) {
     const normalized = normalizeIngredientName(candidate.name);
-    if (!unique.has(normalized)) {
+    const current = unique.get(normalized);
+    if (!current || candidate.confidence > current.confidence) {
       unique.set(normalized, { confidence: candidate.confidence, name: candidate.name.trim() });
     }
   }

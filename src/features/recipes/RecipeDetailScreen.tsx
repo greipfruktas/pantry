@@ -4,9 +4,11 @@ import { ActivityIndicator, StyleSheet, View } from 'react-native';
 import type { IngredientInput } from '@/src/domain/ingredients';
 import type { NutritionResult } from '@/src/domain/nutrition';
 import { scaleDecimal } from '@/src/domain/nutrition';
-import { scaleRecipe, type GeneratedRecipe } from '@/src/domain/recipes';
+import { GeneratedRecipeSchema, scaleRecipe, type GeneratedRecipe } from '@/src/domain/recipes';
+import { clearDraft, loadDraft, saveDraft } from '@/src/lib/persisted-drafts';
 import { tokens } from '@/src/theme/tokens';
 import { AppButton } from '@/src/ui/Button';
+import { ErrorState } from '@/src/ui/ErrorState';
 import { Screen } from '@/src/ui/Screen';
 import { AppText } from '@/src/ui/Text';
 import {
@@ -21,7 +23,42 @@ export interface RecipeDetailScreenProps {
   debounceMs?: number;
   loadRecipe?: (recipeId: string) => Promise<GeneratedRecipe>;
   onSaveGenerated?: () => Promise<void>;
+  ownerId?: string;
   recipeId: string;
+}
+
+interface PersistedGeneratedRecipeDraft {
+  confirmationRevision: number;
+  drafts: IngredientDraft[];
+  recipe: GeneratedRecipe;
+  recipeId: string;
+}
+
+function isPersistedGeneratedRecipeDraft(
+  value: unknown,
+  recipeId: string,
+): value is PersistedGeneratedRecipeDraft {
+  if (typeof value !== 'object' || value === null) return false;
+  const candidate = value as Partial<PersistedGeneratedRecipeDraft>;
+  const parsedRecipe = GeneratedRecipeSchema.safeParse(candidate.recipe);
+  if (
+    candidate.recipeId !== recipeId
+    || !parsedRecipe.success
+    || parsedRecipe.data.id !== recipeId
+    || !Number.isSafeInteger(candidate.confirmationRevision)
+    || Number(candidate.confirmationRevision) < 0
+    || !Array.isArray(candidate.drafts)
+    || candidate.drafts.length !== parsedRecipe.data.ingredients.length
+  ) return false;
+  return candidate.drafts.every((draft) => (
+    typeof draft === 'object'
+    && draft !== null
+    && typeof draft.amountText === 'string'
+    && typeof draft.confirmed === 'boolean'
+    && typeof draft.included === 'boolean'
+    && typeof draft.unitText === 'string'
+    && (draft.amount === undefined || (Number.isFinite(draft.amount) && draft.amount > 0))
+  ));
 }
 
 async function defaultLoadRecipe(recipeId: string): Promise<GeneratedRecipe> {
@@ -118,41 +155,74 @@ export function RecipeDetailScreen({
   debounceMs = 300,
   loadRecipe = defaultLoadRecipe,
   onSaveGenerated,
+  ownerId,
   recipeId,
 }: RecipeDetailScreenProps) {
   const [recipe, setRecipe] = useState<GeneratedRecipe | null>(null);
   const [drafts, setDrafts] = useState<IngredientDraft[]>([]);
   const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState(false);
-  const [calculationError, setCalculationError] = useState(false);
+  const [loadError, setLoadError] = useState<unknown>(null);
+  const [calculationError, setCalculationError] = useState<unknown>(null);
   const [calculationPending, setCalculationPending] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [saveError, setSaveError] = useState(false);
+  const [saveError, setSaveError] = useState<unknown>(null);
   const [confirmationRevision, setConfirmationRevision] = useState(0);
+  const [draftReady, setDraftReady] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const draftRevision = useRef(0);
   const latestCalculation = useRef(0);
+  const draftName = `generated-recipe:${recipeId}`;
 
   useEffect(() => {
     let active = true;
     latestCalculation.current += 1;
     setLoading(true);
-    setLoadError(false);
+    setLoadError(null);
+    setDraftReady(false);
     setRecipe(null);
     setDrafts([]);
     setConfirmationRevision(0);
-    void loadRecipe(recipeId).then((loaded) => {
+    draftRevision.current = 0;
+    void Promise.all([
+      loadRecipe(recipeId),
+      ownerId ? loadDraft<unknown>(draftName, ownerId).catch(() => null) : Promise.resolve(null),
+    ]).then(([loaded, stored]) => {
       if (!active) return;
-      setRecipe({ ...loaded, nutrition: asEstimate(loaded.nutrition) });
-      setDrafts(initialDrafts(loaded.ingredients));
-    }).catch(() => {
-      if (active) setLoadError(true);
+      if (isPersistedGeneratedRecipeDraft(stored, recipeId)) {
+        setRecipe(stored.recipe);
+        setDrafts(stored.drafts);
+        setConfirmationRevision(stored.confirmationRevision);
+      } else {
+        const initialRecipe = { ...loaded, nutrition: asEstimate(loaded.nutrition) };
+        setRecipe(initialRecipe);
+        setDrafts(initialDrafts(initialRecipe.ingredients));
+      }
+    }).catch((error) => {
+      if (active) setLoadError(error);
     }).finally(() => {
-      if (active) setLoading(false);
+      if (active) {
+        setDraftReady(true);
+        setLoading(false);
+      }
     });
     return () => {
       active = false;
       latestCalculation.current += 1;
     };
-  }, [loadRecipe, recipeId]);
+  }, [draftName, loadAttempt, loadRecipe, ownerId, recipeId]);
+
+  useEffect(() => {
+    if (!draftReady || !ownerId || !recipe || draftRevision.current === 0) return;
+    const timeout = setTimeout(() => {
+      void saveDraft(draftName, {
+        confirmationRevision,
+        drafts,
+        recipe,
+        recipeId,
+      } satisfies PersistedGeneratedRecipeDraft, ownerId).catch(() => undefined);
+    }, 150);
+    return () => clearTimeout(timeout);
+  }, [confirmationRevision, draftName, draftReady, drafts, ownerId, recipe, recipeId]);
 
   useEffect(() => {
     const ingredients = recipe ? confirmedIngredients(recipe.ingredients, drafts) : null;
@@ -164,13 +234,13 @@ export function RecipeDetailScreen({
     const servings = recipe.servings;
     const requestVersion = ++latestCalculation.current;
     setCalculationPending(true);
-    setCalculationError(false);
+    setCalculationError(null);
     const timeout = setTimeout(() => {
       void calculateNutrition(ingredients, servings).then((nutrition) => {
         if (latestCalculation.current !== requestVersion) return;
         setRecipe((current) => current ? { ...current, nutrition } : current);
-      }).catch(() => {
-        if (latestCalculation.current === requestVersion) setCalculationError(true);
+      }).catch((error) => {
+        if (latestCalculation.current === requestVersion) setCalculationError(error);
       }).finally(() => {
         if (latestCalculation.current === requestVersion) setCalculationPending(false);
       });
@@ -181,7 +251,7 @@ export function RecipeDetailScreen({
   function invalidateConfirmedNutrition() {
     latestCalculation.current += 1;
     setCalculationPending(false);
-    setCalculationError(false);
+    setCalculationError(null);
     setConfirmationRevision((revision) => revision === 0 ? 0 : revision + 1);
     setRecipe((current) => current
       ? { ...current, nutrition: asEstimate(current.nutrition) }
@@ -199,6 +269,7 @@ export function RecipeDetailScreen({
 
   function changeServings(servings: number) {
     if (!recipe) return;
+    draftRevision.current += 1;
     latestCalculation.current += 1;
     setCalculationPending(false);
     const baseServings = recipe.servings;
@@ -216,6 +287,7 @@ export function RecipeDetailScreen({
   }
 
   function changeAmount(index: number, text: string) {
+    draftRevision.current += 1;
     invalidateConfirmedNutrition();
     setDrafts((current) => current.map((draft, draftIndex) => draftIndex === index
       ? { ...draft, amount: undefined, amountError: undefined, amountText: text, confirmed: false }
@@ -247,6 +319,7 @@ export function RecipeDetailScreen({
   }
 
   function changeUnit(index: number, text: string) {
+    draftRevision.current += 1;
     invalidateConfirmedNutrition();
     setDrafts((current) => current.map((draft, draftIndex) => draftIndex === index
       ? { ...draft, confirmed: false, unitError: undefined, unitText: text }
@@ -275,6 +348,7 @@ export function RecipeDetailScreen({
     const draft = drafts[index];
     const ingredient = recipe?.ingredients[index];
     if (!draft || !ingredient || !draft.included) return;
+    draftRevision.current += 1;
     const amount = draft.amount ?? parseQuantityText(draft.amountText);
     const unit = draft.unitText.trim();
     invalidateConfirmedNutrition();
@@ -305,6 +379,7 @@ export function RecipeDetailScreen({
   }
 
   function toggleIncluded(index: number) {
+    draftRevision.current += 1;
     invalidateConfirmedNutrition();
     setDrafts((current) => current.map((draft, draftIndex) => draftIndex === index
       ? { ...draft, confirmed: false, included: !draft.included }
@@ -314,12 +389,25 @@ export function RecipeDetailScreen({
 
   async function saveGenerated() {
     if (!onSaveGenerated) return;
+    const submittedRevision = draftRevision.current;
     setSaving(true);
-    setSaveError(false);
+    setSaveError(null);
     try {
+      if (ownerId && recipe) {
+        await saveDraft(draftName, {
+          confirmationRevision,
+          drafts,
+          recipe,
+          recipeId,
+        } satisfies PersistedGeneratedRecipeDraft, ownerId).catch(() => undefined);
+      }
       await onSaveGenerated();
-    } catch {
-      setSaveError(true);
+      if (draftRevision.current === submittedRevision) {
+        draftRevision.current = 0;
+        if (ownerId) await clearDraft(draftName, ownerId).catch(() => undefined);
+      }
+    } catch (error) {
+      setSaveError(error);
     } finally {
       setSaving(false);
     }
@@ -336,8 +424,10 @@ export function RecipeDetailScreen({
   if (loadError || !recipe) {
     return (
       <Screen scrollable={false} style={styles.centered}>
-        <AppText variant="label">Recipe unavailable</AppText>
-        <AppText color="muted">We couldn’t load this recipe. Try opening it again.</AppText>
+        <ErrorState
+          error={loadError ?? new Error('RECIPE_UNAVAILABLE')}
+          onRetry={() => setLoadAttempt((attempt) => attempt + 1)}
+        />
       </Screen>
     );
   }
@@ -347,7 +437,7 @@ export function RecipeDetailScreen({
     <Screen contentContainerStyle={styles.content}>
       <View style={styles.hero}>
         <AppText color="muted" variant="label">KITCHEN GUIDE</AppText>
-        <AppText variant="title">{recipe.title}</AppText>
+        <AppText accessibilityRole="header" variant="title">{recipe.title}</AppText>
         <AppText color="muted">Estimated time: about {recipe.steps.length * 10} min</AppText>
       </View>
 
@@ -357,7 +447,7 @@ export function RecipeDetailScreen({
         </AppButton>
       ) : null}
       {saveError ? (
-        <AppText accessibilityRole="alert">We couldn’t save this recipe. Try again.</AppText>
+        <ErrorState error={saveError} onRetry={() => void saveGenerated()} retrying={saving} />
       ) : null}
 
       <ServingControl onChange={changeServings} servings={recipe.servings} />
@@ -385,7 +475,16 @@ export function RecipeDetailScreen({
         updating={calculationPending}
       />
       {calculationError
-        ? <AppText accessibilityRole="alert">Nutrition couldn’t be updated. Your quantities are still here.</AppText>
+        ? (
+            <ErrorState
+              error={calculationError}
+              onRetry={() => {
+                setCalculationError(null);
+                setConfirmationRevision((revision) => revision + 1);
+              }}
+              retrying={calculationPending}
+            />
+          )
         : null}
     </Screen>
   );

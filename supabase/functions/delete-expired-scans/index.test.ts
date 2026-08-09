@@ -1,0 +1,154 @@
+import assert from 'node:assert/strict';
+
+import {
+  cleanupExpiredScans,
+  createDeleteExpiredScansHandler,
+  type PhotoScanCleanupRecord,
+  type ScanCleanupRepository,
+  type StoredScanObject,
+} from './index.ts';
+
+type TestRegistrar = (name: string, test: () => void | Promise<void>) => void;
+const deno = (globalThis as typeof globalThis & { Deno?: { test: TestRegistrar } }).Deno;
+const testCase: TestRegistrar = deno?.test ?? ((name, test) => {
+  const vitestTest = (globalThis as typeof globalThis & { test: TestRegistrar }).test;
+  vitestTest(name, test);
+});
+
+const CUTOFF = new Date('2026-08-08T12:00:00.000Z');
+
+class MemoryCleanupRepository implements ScanCleanupRepository {
+  readonly removedObjects: string[] = [];
+  readonly removedRecords: string[] = [];
+
+  constructor(
+    readonly scans: PhotoScanCleanupRecord[],
+    readonly objects: StoredScanObject[],
+  ) {}
+
+  async listScans(): Promise<PhotoScanCleanupRecord[]> {
+    return [...this.scans];
+  }
+
+  async listStorageObjects(): Promise<StoredScanObject[]> {
+    return [...this.objects];
+  }
+
+  async removeScanRecord(id: string): Promise<void> {
+    this.removedRecords.push(id);
+    const index = this.scans.findIndex((scan) => scan.id === id);
+    if (index >= 0) this.scans.splice(index, 1);
+  }
+
+  async removeStorageObject(path: string): Promise<void> {
+    this.removedObjects.push(path);
+    const index = this.objects.findIndex((object) => object.path === path);
+    if (index >= 0) this.objects.splice(index, 1);
+  }
+}
+
+testCase('removes only an expired scan row and its matching Storage object', async () => {
+  const repository = new MemoryCleanupRepository(
+    [
+      {
+        createdAt: '2026-08-07T08:00:00.000Z',
+        id: 'expired-scan',
+        storagePath: 'owner-a/expired.jpg',
+      },
+      {
+        createdAt: '2026-08-09T08:00:00.000Z',
+        id: 'current-scan',
+        storagePath: 'owner-a/current.jpg',
+      },
+    ],
+    [
+      { createdAt: '2026-08-07T08:00:00.000Z', path: 'owner-a/expired.jpg' },
+      { createdAt: '2026-08-09T08:00:00.000Z', path: 'owner-a/current.jpg' },
+    ],
+  );
+
+  const result = await cleanupExpiredScans(repository, CUTOFF);
+
+  assert.deepEqual(repository.removedObjects, ['owner-a/expired.jpg']);
+  assert.deepEqual(repository.removedRecords, ['expired-scan']);
+  assert.deepEqual(result, { deletedObjects: 1, deletedRecords: 1 });
+});
+
+testCase('removes retention-expired orphan objects without touching current objects', async () => {
+  const repository = new MemoryCleanupRepository(
+    [{
+      createdAt: '2026-08-09T08:00:00.000Z',
+      id: 'current-scan',
+      storagePath: 'owner-a/current.jpg',
+    }],
+    [
+      { createdAt: '2026-08-07T08:00:00.000Z', path: 'owner-b/orphan.jpg' },
+      { createdAt: '2026-08-09T08:00:00.000Z', path: 'owner-a/current.jpg' },
+      { createdAt: '2026-08-09T08:00:00.000Z', path: 'owner-c/new-orphan.jpg' },
+    ],
+  );
+
+  const first = await cleanupExpiredScans(repository, CUTOFF);
+  const second = await cleanupExpiredScans(repository, CUTOFF);
+
+  assert.deepEqual(repository.removedObjects, ['owner-b/orphan.jpg']);
+  assert.deepEqual(repository.removedRecords, []);
+  assert.deepEqual(first, { deletedObjects: 1, deletedRecords: 0 });
+  assert.deepEqual(second, { deletedObjects: 0, deletedRecords: 0 });
+});
+
+testCase('rejects non-service requests before reading scan or Storage data', async () => {
+  let repositoryUsed = false;
+  const handle = createDeleteExpiredScansHandler({
+    authorize: () => false,
+    createRepository: () => {
+      repositoryUsed = true;
+      return new MemoryCleanupRepository([], []);
+    },
+    now: () => new Date('2026-08-09T12:00:00.000Z'),
+    retentionMs: 86_400_000,
+  });
+
+  const response = await handle(new Request('http://localhost/delete-expired-scans', {
+    headers: { authorization: 'Bearer public-token' },
+    method: 'POST',
+  }));
+
+  assert.equal(response.status, 401);
+  assert.equal(repositoryUsed, false);
+});
+
+testCase('uses a 23-hour default cutoff so an hourly schedule stays within 24 hours', async () => {
+  const repository = new MemoryCleanupRepository(
+    [
+      {
+        createdAt: '2026-08-08T12:29:59.000Z',
+        id: 'ready-before-next-hour',
+        storagePath: 'owner-a/ready.jpg',
+      },
+      {
+        createdAt: '2026-08-08T13:30:01.000Z',
+        id: 'not-ready',
+        storagePath: 'owner-a/current.jpg',
+      },
+    ],
+    [
+      { createdAt: '2026-08-08T12:29:59.000Z', path: 'owner-a/ready.jpg' },
+      { createdAt: '2026-08-08T13:30:01.000Z', path: 'owner-a/current.jpg' },
+    ],
+  );
+  const handle = createDeleteExpiredScansHandler({
+    authorize: () => true,
+    createRepository: () => repository,
+    now: () => new Date('2026-08-09T12:00:00.000Z'),
+  });
+
+  const response = await handle(new Request('http://localhost/delete-expired-scans', {
+    headers: { authorization: 'Bearer service-role' },
+    method: 'POST',
+  }));
+
+  assert.equal(response.status, 200);
+  assert.deepEqual(repository.removedRecords, ['ready-before-next-hour']);
+  assert.deepEqual(repository.removedObjects, ['owner-a/ready.jpg']);
+});

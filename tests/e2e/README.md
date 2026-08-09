@@ -4,7 +4,9 @@
 
 The native photo harness starts and resets the local Supabase stack, starts deterministic local
 vision and recipe HTTP fixtures, recreates the test account, builds and launches the development
-client, then runs `mobile-photo.yaml` with Maestro. It never calls a paid provider.
+client, then runs `manual-mobile.yaml` and `mobile-photo.yaml` with Maestro. The first flow covers
+manual entry plus synced history/favorites; the second covers permission, photo confirmation, and
+generation. The harness never calls a paid provider.
 
 Prerequisites are Docker, a booted Android Emulator with a usable camera scene, the Android native
 build toolchain, `adb`, and Maestro on `PATH`. Set `E2E_ANDROID_DEVICE` to its explicit adb serial
@@ -37,3 +39,20 @@ Functions have no fixture-provider branch. `app.config.ts` selects the fixture A
 ID only for the harness build, while ordinary production configuration remains
 `com.pantryrecipe.app`. Production provider behavior therefore cannot be enabled by an E2E
 environment variable.
+
+## Browser journeys
+
+`npx playwright test` runs mobile-web and desktop-web projects. The suite includes manual pantry
+input, the full saved-recipe journey, owner-scoped request assertions, two isolated browser contexts
+for cross-device history/favorite sync, and keyboard/screen-reader/offline/error-focus checks. The
+requests are deterministic route fixtures and must still assert authenticated owner boundaries;
+they do not replace the Docker-backed migration and pgTAP gate.
+
+When Playwright's bundled Chromium is unavailable, point it at an approved system Chrome binary:
+
+```sh
+PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \
+  npx playwright test
+```
+
+Manual and automated release evidence is mapped in `docs/release-checklist.md`.

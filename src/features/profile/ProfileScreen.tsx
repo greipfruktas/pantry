@@ -5,6 +5,7 @@ import { AppButton } from '@/src/ui/Button';
 import { Screen } from '@/src/ui/Screen';
 import { AppText } from '@/src/ui/Text';
 import { RestrictionForm } from './RestrictionForm';
+import { PrivacyControls } from './PrivacyControls';
 import { profileRepository, type ProfileRestrictions } from './profile-repository';
 
 export function ProfileScreen() {
@@ -25,7 +26,7 @@ export function ProfileScreen() {
   if (!user) {
     return (
       <Screen>
-        <AppText variant="title">Profile</AppText>
+        <AppText accessibilityRole="header" variant="title">Profile</AppText>
         <AppText color="muted">Sign in to manage dietary needs and account settings.</AppText>
       </Screen>
     );
@@ -34,7 +35,7 @@ export function ProfileScreen() {
   if (restrictionsQuery.isLoading) {
     return (
       <Screen>
-        <AppText variant="title">Profile</AppText>
+        <AppText accessibilityRole="header" variant="title">Profile</AppText>
         <AppText color="muted">Loading restrictions…</AppText>
       </Screen>
     );
@@ -43,7 +44,7 @@ export function ProfileScreen() {
   if (restrictionsQuery.isError || !restrictionsQuery.data) {
     return (
       <Screen>
-        <AppText variant="title">Profile</AppText>
+        <AppText accessibilityRole="header" variant="title">Profile</AppText>
         <AppText accessibilityRole="alert">Could not load your restrictions.</AppText>
         <AppButton
           accessibilityLabel="Retry loading restrictions"
@@ -57,18 +58,17 @@ export function ProfileScreen() {
 
   return (
     <Screen>
-      <AppText variant="title">Profile</AppText>
+      <AppText accessibilityRole="header" variant="title">Profile</AppText>
       <AppText color="muted">Manage dietary needs and account settings.</AppText>
       <RestrictionForm
+        draftName="profile-restrictions"
         initialValue={restrictionsQuery.data}
         key={JSON.stringify(restrictionsQuery.data)}
-        onSave={(restrictions) => {
-          saveRestrictions.mutate(restrictions);
-          return Promise.resolve();
-        }}
+        onSave={(restrictions) => saveRestrictions.mutateAsync(restrictions).then(() => undefined)}
+        ownerId={user.id}
         saving={saveRestrictions.isPending}
       />
-      {saveRestrictions.isError ? <AppText accessibilityRole="alert">Could not save your restrictions.</AppText> : null}
+      <PrivacyControls ownerId={user.id} />
     </Screen>
   );
 }

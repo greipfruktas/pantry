@@ -3,12 +3,14 @@ import { ActivityIndicator, StyleSheet } from 'react-native';
 
 import { RecipeDetailScreen } from '@/src/features/recipes/RecipeDetailScreen';
 import { RecipeEditor } from '@/src/features/recipes/RecipeEditor';
+import { useAuth } from '@/src/features/auth/AuthProvider';
 import { useRecipeMutations, useUserRecipe } from '@/src/features/recipes/use-recipes';
 import { tokens } from '@/src/theme/tokens';
 import { Screen } from '@/src/ui/Screen';
 import { AppText } from '@/src/ui/Text';
 
 function GeneratedRecipeRoute({ recipeId }: { recipeId: string }) {
+  const { user } = useAuth();
   const mutations = useRecipeMutations();
   return (
     <RecipeDetailScreen
@@ -19,12 +21,14 @@ function GeneratedRecipeRoute({ recipeId }: { recipeId: string }) {
           params: { id: recipe.id, saved: '1' },
         });
       }}
+      ownerId={user?.id}
       recipeId={recipeId}
     />
   );
 }
 
 export function SavedRecipeRoute({ recipeId }: { recipeId: string }) {
+  const { user } = useAuth();
   const query = useUserRecipe(recipeId);
   const mutations = useRecipeMutations();
 
@@ -54,6 +58,7 @@ export function SavedRecipeRoute({ recipeId }: { recipeId: string }) {
         return latest.data;
       }}
       onSave={(recipe, version) => mutations.updateUserRecipe({ recipe, version })}
+      ownerId={user?.id}
       recipe={query.data}
     />
   );

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { supabase } from '@/src/lib/supabase';
 import { PhotoRecognitionApiError, uploadAndRecognizePhoto } from './photo-api';
@@ -24,6 +24,8 @@ const client = vi.hoisted(() => ({
   upload: vi.fn(),
 }));
 
+let cleanupWarning: ReturnType<typeof vi.spyOn>;
+
 vi.mock('@/src/lib/supabase', () => ({
   supabase: {
     auth: { getUser: client.getUser },
@@ -37,6 +39,7 @@ describe('uploadAndRecognizePhoto', () => {
     vi.clearAllMocks();
     vi.unstubAllGlobals();
     vi.useRealTimers();
+    cleanupWarning = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     client.getUser.mockResolvedValue({
       data: { user: { id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' } },
       error: null,
@@ -50,6 +53,10 @@ describe('uploadAndRecognizePhoto', () => {
       },
       error: null,
     });
+  });
+
+  afterEach(() => {
+    cleanupWarning.mockRestore();
   });
 
   it('uploads compressed bytes to the signed-in owner folder before requesting recognition', async () => {
@@ -109,6 +116,26 @@ describe('uploadAndRecognizePhoto', () => {
 
     const [path] = client.upload.mock.calls[0];
     expect(client.remove).toHaveBeenCalledWith([path]);
+  });
+
+  it('reports a failed orphan cleanup without exposing its owner path', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(
+      new Uint8Array([0xff, 0xd8, 0xff, 0xd9]),
+      { status: 200 },
+    )));
+    client.invoke.mockResolvedValueOnce({
+      data: { error: { code: 'PROVIDER_UNAVAILABLE' } },
+      error: new Error('function failed'),
+    });
+    client.remove.mockResolvedValueOnce({ data: [], error: new Error('private path failure') });
+
+    await expect(uploadAndRecognizePhoto({
+      mimeType: 'image/jpeg',
+      uri: 'file://resized.jpg',
+    })).rejects.toMatchObject({ code: 'PROVIDER_UNAVAILABLE' });
+
+    expect(cleanupWarning).toHaveBeenCalledWith('PHOTO_STORAGE_CLEANUP_FAILED');
+    expect(cleanupWarning.mock.calls.flat().join(' ')).not.toContain('aaaaaaaa-aaaa');
   });
 
   it('bounds stalled authentication before reading or uploading the file', async () => {

@@ -74,6 +74,8 @@ test('signs in, generates, saves, edits, recalculates, cooks, favorites, and rel
       await route.fulfill({ contentType: 'application/json', json: { error: 'unexpected pantry write' }, status: 500 });
       return;
     }
+    const url = new URL(route.request().url());
+    expect(url.searchParams.get('user_id')).toBe(`eq.${session.user.id}`);
     events.push('pantry:get');
     await route.fulfill({
       contentType: 'application/json',

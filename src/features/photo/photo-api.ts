@@ -196,7 +196,7 @@ export async function uploadAndRecognizePhoto(
           if (error) throw error;
         }, cleanupController.signal, timeoutMs);
       } catch {
-        // A later bucket-level orphan sweep handles deletion failures.
+        console.warn('PHOTO_STORAGE_CLEANUP_FAILED');
       }
     };
 

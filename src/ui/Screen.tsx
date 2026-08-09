@@ -11,6 +11,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { tokens } from '../theme/tokens';
+import { OfflineBanner } from './OfflineBanner';
 
 export interface ScreenProps extends PropsWithChildren<ViewProps> {
   contentContainerStyle?: StyleProp<ViewStyle>;
@@ -30,6 +31,7 @@ export function Screen({
 
   return (
     <SafeAreaView {...viewProps} edges={['top', 'left', 'right']} style={[styles.safeArea, style]}>
+      <OfflineBanner />
       {scrollable ? (
         <ScrollView
           {...scrollViewProps}

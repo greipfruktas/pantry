@@ -1,0 +1,34 @@
+appId: ${APP_ID}
+---
+# Runs inside the deterministic local Android harness before the photo-specific flow.
+- launchApp:
+    clearState: true
+- runFlow:
+    when:
+      visible: "Welcome back"
+    commands:
+      - tapOn: "Email"
+      - inputText: ${E2E_EMAIL}
+      - tapOn: "Password"
+      - inputText: ${E2E_PASSWORD}
+      - tapOn: "Sign in"
+- assertVisible: "What can we cook?"
+- tapOn: "Add ingredient"
+- inputText: "Tomato"
+- tapOn: "Add Tomato"
+- tapOn: "Find recipes"
+- assertVisible: "Recipe suggestions"
+- tapOn: "Open Fixture Tomato and Basil Bowl 1"
+- assertVisible: "Fixture Tomato and Basil Bowl 1"
+- tapOn: "Save recipe"
+- assertVisible: "Edit recipe"
+- tapOn: "Mark cooked"
+- assertVisible: "Cooked today"
+- tapOn: "Add to favorites"
+- assertVisible: "Remove from favorites"
+- back
+- tapOn: "Recipes"
+- assertVisible: "Recipes"
+- assertVisible: "Favorites"
+- assertVisible: "Cooking history"
+- assertVisible: "Fixture Tomato and Basil Bowl 1"

@@ -364,6 +364,22 @@ testCase('persists validated editable candidates and keeps low-confidence result
   assert.deepEqual(events, ['create', 'inspect', 'download', 'provider', 'complete']);
 });
 
+testCase('keeps the highest-confidence candidate for equivalent normalized names', async () => {
+  const response = await handler({
+    provider: provider({
+      candidates: [
+        { confidence: 0.31, name: ' Tomato ' },
+        { confidence: 0.91, name: 'tomato' },
+      ],
+    }),
+  })(request());
+
+  assert.equal(response.status, 200);
+  assert.deepEqual((await response.json() as { candidates: unknown }).candidates, [
+    { confidence: 0.91, name: 'tomato' },
+  ]);
+});
+
 testCase('marks a created scan failed when provider output is invalid', async () => {
   const failedIds: string[] = [];
   const response = await handler({

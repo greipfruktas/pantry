@@ -67,7 +67,7 @@ grant execute on function tests.get_recipe_test_uid(text) to authenticated;
 
 begin;
 
-select plan(35);
+select plan(36);
 
 select tests.create_recipe_test_user('recipe-owner');
 select tests.create_recipe_test_user('recipe-other');
@@ -449,6 +449,10 @@ select is(
 );
 
 select tests.authenticate_recipe_test_user('recipe-other');
+select is_empty(
+  $$ select * from public.generated_recipes where user_id = tests.get_recipe_test_uid('recipe-owner') $$,
+  'another user cannot read generated recipes owned by someone else'
+);
 select throws_ok(
   $$
     select public.save_generated_recipe(

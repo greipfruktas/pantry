@@ -1,32 +1,90 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { StyleSheet, TextInput, View } from 'react-native';
 
+import { clearDraft, loadDraft, saveDraft } from '@/src/lib/persisted-drafts';
 import { tokens } from '@/src/theme/tokens';
 import { AppButton } from '@/src/ui/Button';
+import { ErrorState } from '@/src/ui/ErrorState';
 import { AppText } from '@/src/ui/Text';
 import type { PantryItemInput } from './pantry-repository';
 
 export interface PantryItemFormProps {
+  draftName?: string;
   initialValue?: PantryItemInput;
   onCancel?: () => void;
   onSubmit: (input: PantryItemInput) => Promise<unknown> | unknown;
+  ownerId?: string;
   saving?: boolean;
 }
 
-export function PantryItemForm({ initialValue, onCancel, onSubmit, saving = false }: PantryItemFormProps) {
+interface PantryFormDraft {
+  name: string;
+  quantity: string;
+  unit: string;
+}
+
+function isPantryFormDraft(value: unknown): value is PantryFormDraft {
+  if (typeof value !== 'object' || value === null) return false;
+  const draft = value as Partial<PantryFormDraft>;
+  return typeof draft.name === 'string'
+    && typeof draft.quantity === 'string'
+    && typeof draft.unit === 'string';
+}
+
+export function PantryItemForm({
+  draftName,
+  initialValue,
+  onCancel,
+  onSubmit,
+  ownerId,
+  saving = false,
+}: PantryItemFormProps) {
   const [name, setName] = useState(initialValue?.name ?? '');
   const [quantity, setQuantity] = useState(initialValue?.quantity?.toString() ?? '');
   const [unit, setUnit] = useState(initialValue?.unit ?? '');
   const [error, setError] = useState<string | null>(null);
+  const [submitError, setSubmitError] = useState<unknown>(null);
+  const [draftReady, setDraftReady] = useState(!draftName || !ownerId);
+  const draftRevision = useRef(0);
 
   useEffect(() => {
     setName(initialValue?.name ?? '');
     setQuantity(initialValue?.quantity?.toString() ?? '');
     setUnit(initialValue?.unit ?? '');
     setError(null);
+    setSubmitError(null);
+    draftRevision.current = 0;
   }, [initialValue]);
 
+  useEffect(() => {
+    let active = true;
+    if (!draftName || !ownerId) {
+      setDraftReady(true);
+      return () => { active = false; };
+    }
+    setDraftReady(false);
+    draftRevision.current = 0;
+    void loadDraft<unknown>(draftName, ownerId).then((stored) => {
+      if (!active || draftRevision.current !== 0 || !isPantryFormDraft(stored)) return;
+      setName(stored.name);
+      setQuantity(stored.quantity);
+      setUnit(stored.unit);
+    }).catch(() => undefined).finally(() => {
+      if (active) setDraftReady(true);
+    });
+    return () => { active = false; };
+  }, [draftName, ownerId]);
+
+  useEffect(() => {
+    if (!draftReady || !draftName || !ownerId || draftRevision.current === 0) return;
+    const timeout = setTimeout(() => {
+      void saveDraft(draftName, { name, quantity, unit }, ownerId).catch(() => undefined);
+    }, 150);
+    return () => clearTimeout(timeout);
+  }, [draftName, draftReady, name, ownerId, quantity, unit]);
+
   async function submit() {
+    const submittedRevision = draftRevision.current;
     const trimmedName = name.trim();
     const parsedQuantity = quantity.trim() ? Number(quantity) : null;
     if (!trimmedName) {
@@ -38,16 +96,27 @@ export function PantryItemForm({ initialValue, onCancel, onSubmit, saving = fals
       return;
     }
     setError(null);
+    setSubmitError(null);
     try {
       await onSubmit({ name: trimmedName, quantity: parsedQuantity, unit: unit.trim() || null });
-      if (!initialValue) {
-        setName('');
-        setQuantity('');
-        setUnit('');
+      if (draftRevision.current === submittedRevision) {
+        draftRevision.current = 0;
+        if (draftName && ownerId) await clearDraft(draftName, ownerId).catch(() => undefined);
+        if (!initialValue) {
+          setName('');
+          setQuantity('');
+          setUnit('');
+        }
       }
-    } catch {
-      setError('Could not save this pantry item. Try again.');
+    } catch (saveError) {
+      setSubmitError(saveError);
     }
+  }
+
+  async function cancel() {
+    draftRevision.current = 0;
+    if (draftName && ownerId) await clearDraft(draftName, ownerId).catch(() => undefined);
+    onCancel?.();
   }
 
   return (
@@ -56,7 +125,10 @@ export function PantryItemForm({ initialValue, onCancel, onSubmit, saving = fals
       <TextInput
         accessibilityLabel="Ingredient name"
         autoCapitalize="sentences"
-        onChangeText={setName}
+        onChangeText={(value) => {
+          draftRevision.current += 1;
+          setName(value);
+        }}
         placeholder="e.g. chickpeas"
         style={styles.input}
         value={name}
@@ -65,20 +137,27 @@ export function PantryItemForm({ initialValue, onCancel, onSubmit, saving = fals
         <TextInput
           accessibilityLabel="Quantity"
           keyboardType="decimal-pad"
-          onChangeText={setQuantity}
+          onChangeText={(value) => {
+            draftRevision.current += 1;
+            setQuantity(value);
+          }}
           placeholder="Quantity"
           style={[styles.input, styles.flex]}
           value={quantity}
         />
         <TextInput
           accessibilityLabel="Unit"
-          onChangeText={setUnit}
+          onChangeText={(value) => {
+            draftRevision.current += 1;
+            setUnit(value);
+          }}
           placeholder="Unit"
           style={[styles.input, styles.flex]}
           value={unit}
         />
       </View>
       {error ? <AppText accessibilityRole="alert">{error}</AppText> : null}
+      {submitError ? <ErrorState error={submitError} onRetry={() => void submit()} retrying={saving} /> : null}
       <View style={styles.actions}>
         <AppButton
           accessibilityLabel={initialValue ? 'Save pantry item' : 'Add pantry item'}
@@ -89,7 +168,7 @@ export function PantryItemForm({ initialValue, onCancel, onSubmit, saving = fals
           {initialValue ? 'Save' : 'Add'}
         </AppButton>
         {onCancel ? (
-          <AppButton accessibilityLabel="Cancel editing" onPress={onCancel} style={styles.secondary}>
+          <AppButton accessibilityLabel="Cancel editing" onPress={() => void cancel()} style={styles.secondary}>
             Cancel
           </AppButton>
         ) : null}

@@ -1,13 +1,16 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import type { IngredientInput } from '@/src/domain/ingredients';
 import { normalizeIngredientName } from '@/src/domain/ingredients';
 import type { GeneratedRecipe } from '@/src/domain/recipes';
+import { useAuth } from '@/src/features/auth/AuthProvider';
 import { usePantry } from '@/src/features/pantry/use-pantry';
 import { PhotoInput } from '@/src/features/photo/PhotoInput';
+import { clearDraft, loadDraft, saveDraft } from '@/src/lib/persisted-drafts';
 import { tokens } from '@/src/theme/tokens';
 import { AppButton } from '@/src/ui/Button';
+import { ErrorState } from '@/src/ui/ErrorState';
 import { Screen } from '@/src/ui/Screen';
 import { AppText } from '@/src/ui/Text';
 import { GenerationSettings } from './GenerationSettings';
@@ -43,20 +46,64 @@ export function mergeConfirmedIngredients(
   return [...current, ...additions];
 }
 
+function isCookDraft(value: unknown): value is CookDraft {
+  if (typeof value !== 'object' || value === null) return false;
+  const draft = value as Partial<CookDraft>;
+  return Array.isArray(draft.ingredients)
+    && draft.ingredients.every((ingredient) => (
+      typeof ingredient === 'object'
+      && ingredient !== null
+      && typeof ingredient.name === 'string'
+      && ingredient.name.trim().length > 0
+    ))
+    && Number.isSafeInteger(draft.servings)
+    && Number(draft.servings) > 0
+    && typeof draft.allowOptional === 'boolean'
+    && Array.isArray(draft.dietaryOverrideIds)
+    && draft.dietaryOverrideIds.every((id) => typeof id === 'string');
+}
+
 async function defaultGenerate(draft: CookDraft): Promise<GenerationResult> {
   const { generateRecipes } = await import('./generation-api');
   return await generateRecipes(draft);
 }
 
 export function CookScreen({ generate = defaultGenerate, onSubmit }: CookScreenProps) {
+  const { user } = useAuth();
   const { items, loading } = usePantry();
   const [ingredients, setIngredients] = useState<IngredientInput[]>([]);
   const [servings, setServings] = useState('1');
   const [allowOptional, setAllowOptional] = useState(false);
-  const [error, setError] = useState(false);
+  const [error, setError] = useState<unknown>(null);
   const [lastDraft, setLastDraft] = useState<CookDraft | null>(null);
+  const [lastDraftRevision, setLastDraftRevision] = useState(0);
   const [recipes, setRecipes] = useState<GeneratedRecipe[]>([]);
   const [submitting, setSubmitting] = useState(false);
+  const [draftReady, setDraftReady] = useState(false);
+  const draftRevision = useRef(0);
+
+  useEffect(() => {
+    let active = true;
+    setDraftReady(false);
+    if (!user) return () => { active = false; };
+    void loadDraft<unknown>('cook', user.id).then((stored) => {
+      if (!active || draftRevision.current !== 0 || !isCookDraft(stored)) return;
+      setIngredients(stored.ingredients);
+      setServings(String(stored.servings));
+      setAllowOptional(stored.allowOptional);
+    }).catch(() => undefined).finally(() => {
+      if (active) setDraftReady(true);
+    });
+    return () => { active = false; };
+  }, [user?.id]);
+
+  useEffect(() => {
+    if (!draftReady || !user || draftRevision.current === 0) return;
+    const timeout = setTimeout(() => {
+      void saveDraft('cook', currentDraft(), user.id).catch(() => undefined);
+    }, 150);
+    return () => clearTimeout(timeout);
+  }, [allowOptional, draftReady, ingredients, servings, user?.id]);
 
   function currentDraft(): CookDraft {
     const parsedServings = Number.parseInt(servings, 10);
@@ -68,16 +115,22 @@ export function CookScreen({ generate = defaultGenerate, onSubmit }: CookScreenP
     };
   }
 
-  async function runGeneration(draft: CookDraft) {
+  async function runGeneration(draft: CookDraft, submittedRevision = draftRevision.current) {
     setLastDraft(draft);
-    setError(false);
+    setLastDraftRevision(submittedRevision);
+    setError(null);
     setRecipes([]);
     setSubmitting(true);
     try {
+      if (user) await saveDraft('cook', draft, user.id).catch(() => undefined);
       const result = await generate(draft);
       setRecipes(result.recipes);
-    } catch {
-      setError(true);
+      if (draftRevision.current === submittedRevision) {
+        draftRevision.current = 0;
+        if (user) await clearDraft('cook', user.id).catch(() => undefined);
+      }
+    } catch (generationError) {
+      setError(generationError);
     } finally {
       setSubmitting(false);
     }
@@ -95,19 +148,33 @@ export function CookScreen({ generate = defaultGenerate, onSubmit }: CookScreenP
   return (
     <Screen contentContainerStyle={styles.content}>
       <View style={styles.hero}>
-        <AppText variant="title">What can we cook?</AppText>
+        <AppText accessibilityRole="header" variant="title">What can we cook?</AppText>
         <AppText color="muted">Choose what you have and we’ll turn it into recipe ideas.</AppText>
       </View>
-      <IngredientPicker ingredients={ingredients} onChange={setIngredients} pantryItems={items} />
+      <IngredientPicker
+        ingredients={ingredients}
+        onChange={(nextIngredients) => {
+          draftRevision.current += 1;
+          setIngredients(nextIngredients);
+        }}
+        pantryItems={items}
+      />
       <PhotoInput
-        onConfirmed={(confirmed) => setIngredients((current) => (
-          mergeConfirmedIngredients(current, confirmed)
-        ))}
+        onConfirmed={(confirmed) => {
+          draftRevision.current += 1;
+          setIngredients((current) => mergeConfirmedIngredients(current, confirmed));
+        }}
       />
       <GenerationSettings
         allowOptional={allowOptional}
-        onAllowOptionalChange={setAllowOptional}
-        onServingsChange={setServings}
+        onAllowOptionalChange={(value) => {
+          draftRevision.current += 1;
+          setAllowOptional(value);
+        }}
+        onServingsChange={(value) => {
+          draftRevision.current += 1;
+          setServings(value);
+        }}
         servings={servings}
       />
       <AppButton
@@ -120,16 +187,13 @@ export function CookScreen({ generate = defaultGenerate, onSubmit }: CookScreenP
         Find recipes
       </AppButton>
       {error ? (
-        <View accessibilityRole="alert" style={styles.error}>
-          <AppText>We couldn’t generate recipes. Your ingredients are still here.</AppText>
-          <AppButton
-            accessibilityLabel="Retry recipe generation"
-            disabled={!lastDraft}
-            onPress={() => lastDraft && void runGeneration(lastDraft)}
-          >
-            Retry
-          </AppButton>
-        </View>
+        <ErrorState
+          error={error}
+          onRetry={lastDraft
+            ? () => void runGeneration(lastDraft, lastDraftRevision)
+            : undefined}
+          retrying={submitting}
+        />
       ) : null}
       {recipes.length > 0 ? (
         <SuggestionList
@@ -159,14 +223,6 @@ const styles = StyleSheet.create({
   },
   hero: { gap: tokens.spacing.small, marginBottom: tokens.spacing.small },
   primaryAction: { marginVertical: tokens.spacing.small },
-  error: {
-    backgroundColor: tokens.colors.surface,
-    borderColor: tokens.colors.controlBorder,
-    borderRadius: tokens.radius.medium,
-    borderWidth: 1,
-    gap: tokens.spacing.small,
-    padding: tokens.spacing.medium,
-  },
   summary: {
     backgroundColor: tokens.colors.surface,
     borderColor: tokens.colors.border,

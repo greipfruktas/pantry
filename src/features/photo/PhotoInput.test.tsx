@@ -117,6 +117,14 @@ describe('PhotoInput on native', () => {
     });
   });
 
+  it('explains permission timing, private upload, and the 24-hour retention limit', () => {
+    render(<NativePhotoInput onConfirmed={vi.fn()} />);
+
+    expect(screen.getByText(
+      'Camera access is requested after you tap. Your photo is uploaded privately and retained for at most 24 hours for recognition.',
+    )).toBeTruthy();
+  });
+
   it('requests camera permission only after Take a photo is pressed', async () => {
     render(<NativePhotoInput onConfirmed={vi.fn()} />);
 

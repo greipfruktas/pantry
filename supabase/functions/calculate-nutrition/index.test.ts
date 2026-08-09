@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 
 import type { IngredientInput } from '../../../src/domain/ingredients.ts';
-import type { NutritionProvider } from '../_shared/providers/nutrition.ts';
+import { NutritionProviderError, type NutritionProvider } from '../_shared/providers/nutrition.ts';
 import { NutritionApiProvider } from '../_shared/providers/nutrition-api.ts';
 import {
   createCalculateNutritionHandler,
@@ -230,6 +230,72 @@ testCase('returns stable rate limiting after quota reservation and before provid
   assert.equal(response.status, 429);
   assert.equal((await response.json() as { error: { code: string } }).error.code, 'RATE_LIMITED');
   assert.deepEqual(events, ['authenticate', 'reserve:1']);
+});
+
+testCase('rejects an oversized request before quota reservation or provider access', async () => {
+  let quotaCalled = false;
+  let providerCalled = false;
+  const handle = handlerWith(
+    providerMatching(async () => {
+      providerCalled = true;
+      return null;
+    }),
+    { reserve: async () => { quotaCalled = true; return true; } },
+  );
+  const oversized = request({
+    ingredients: [{ amount: 1, name: 'x'.repeat(33_000), unit: 'g' }],
+    servings: 2,
+  });
+
+  const response = await handle(oversized);
+
+  assert.equal(response.status, 400);
+  assert.equal(quotaCalled, false);
+  assert.equal(providerCalled, false);
+});
+
+testCase('nutrition adapter rejects oversized success bodies and bounds stalled responses', async () => {
+  const oversized = new NutritionApiProvider({
+    apiKey: 'server-secret',
+    endpoint: 'https://nutrition.invalid/match',
+    fetcher: async () => Response.json({ padding: 'x'.repeat(100) }),
+    maxResponseBytes: 32,
+  });
+  await assert.rejects(
+    () => oversized.match({ amount: 1, name: 'egg', unit: 'each' }),
+    (error: unknown) => error instanceof NutritionProviderError && error.code === 'INVALID_OUTPUT',
+  );
+
+  let aborted = false;
+  const stalled = new NutritionApiProvider({
+    apiKey: 'server-secret',
+    endpoint: 'https://nutrition.invalid/match',
+    fetcher: async (_input, init) => await new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => {
+        aborted = true;
+        reject(new DOMException('Aborted', 'AbortError'));
+      }, { once: true });
+    }),
+    timeoutMs: 5,
+  });
+  await assert.rejects(
+    () => stalled.match({ amount: 1, name: 'egg', unit: 'each' }),
+    (error: unknown) => error instanceof NutritionProviderError && error.code === 'UNAVAILABLE',
+  );
+  assert.equal(aborted, true);
+});
+
+testCase('nutrition adapter maps provider 429 responses to the stable rate-limit code', async () => {
+  const provider = new NutritionApiProvider({
+    apiKey: 'server-secret',
+    endpoint: 'https://nutrition.invalid/match',
+    fetcher: async () => new Response(null, { status: 429 }),
+  });
+
+  await assert.rejects(
+    () => provider.match({ amount: 1, name: 'egg', unit: 'each' }),
+    (error: unknown) => error instanceof NutritionProviderError && error.code === 'RATE_LIMITED',
+  );
 });
 
 testCase('deduplicates exact canonical lookups while preserving unmatched source positions', async () => {

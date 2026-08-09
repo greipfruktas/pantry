@@ -1,10 +1,18 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { AccessibilityInfo } from 'react-native';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { recipeFixture } from '@/src/domain/test-fixtures';
 import type { UserRecipe } from '@/src/domain/recipes';
 import { RecipeEditor } from './RecipeEditor';
+
+const drafts = vi.hoisted(() => ({
+  clearDraft: vi.fn(),
+  loadDraft: vi.fn(),
+  saveDraft: vi.fn(),
+}));
+
+vi.mock('@/src/lib/persisted-drafts', () => drafts);
 
 vi.mock('react-native', async (importOriginal) => {
   const reactNative = await importOriginal<typeof import('react-native')>();
@@ -47,6 +55,13 @@ function deferred<T>() {
 }
 
 describe('RecipeEditor', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    drafts.clearDraft.mockResolvedValue(undefined);
+    drafts.loadDraft.mockResolvedValue(null);
+    drafts.saveDraft.mockResolvedValue(undefined);
+  });
+
   it('edits title, ingredients, amounts, steps, servings, and notes with the loaded version', async () => {
     const onSave = vi.fn().mockImplementation(async (recipe: UserRecipe) => ({
       ...recipe,
@@ -83,6 +98,36 @@ describe('RecipeEditor', () => {
 
     expect(await screen.findByText('This recipe changed somewhere else.')).toBeTruthy();
     expect(screen.getByLabelText('Recipe title').props.value).toBe('Still my edit');
+  });
+
+  it('restores an account-scoped edit draft and clears it after the matching version saves', async () => {
+    drafts.loadDraft.mockResolvedValue({
+      baseVersion: 3,
+      ingredients: [{ amount: '2', name: 'tomato', unit: 'each' }],
+      notes: 'Recovered notes',
+      recipeId: '11111111-1111-4111-8111-111111111111',
+      servings: '2',
+      steps: ['Recovered step.'],
+      title: 'Recovered title',
+    });
+    const onSave = vi.fn().mockImplementation(async (recipe: UserRecipe) => ({
+      ...recipe,
+      version: 4,
+    }));
+
+    render(<RecipeEditor onSave={onSave} ownerId="user-1" recipe={savedRecipe()} />);
+
+    await waitFor(() => expect(screen.getByLabelText('Recipe title').props.value).toBe('Recovered title'));
+    fireEvent.press(screen.getByLabelText('Save changes'));
+
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith(
+      expect.objectContaining({ notes: 'Recovered notes', title: 'Recovered title' }),
+      3,
+    ));
+    expect(drafts.clearDraft).toHaveBeenCalledWith(
+      'recipe:11111111-1111-4111-8111-111111111111',
+      'user-1',
+    );
   });
 
   it('marks a recipe cooked and toggles its favorite state without changing the draft', async () => {

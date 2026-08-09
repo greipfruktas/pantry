@@ -5,6 +5,7 @@ import { Platform, StyleSheet, TextInput } from 'react-native';
 import { supabase } from '@/src/lib/supabase';
 import { tokens } from '@/src/theme/tokens';
 import { AppButton } from '@/src/ui/Button';
+import { ErrorState } from '@/src/ui/ErrorState';
 import { Screen } from '@/src/ui/Screen';
 import { AppText } from '@/src/ui/Text';
 
@@ -18,24 +19,19 @@ export function passwordRecoveryRedirect(platform = Platform.OS): string {
     : 'pantryrecipe://auth/recovery';
 }
 
-function messageFrom(error: unknown): string {
-  return error instanceof Error
-    ? error.message
-    : typeof error === 'object' && error !== null && 'message' in error
-      ? String(error.message)
-      : 'Something went wrong. Please try again.';
-}
-
 export function SignInScreen({ onShowSignUp }: SignInScreenProps) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [localError, setLocalError] = useState<string | null>(null);
+  const [serverError, setServerError] = useState<unknown>(null);
+  const [retryAction, setRetryAction] = useState<'reset' | 'sign-in' | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   async function signIn() {
     setSubmitting(true);
-    setErrorMessage(null);
+    setLocalError(null);
+    setServerError(null);
     setNotice(null);
     try {
       const { error } = await supabase.auth.signInWithPassword({
@@ -43,10 +39,12 @@ export function SignInScreen({ onShowSignUp }: SignInScreenProps) {
         password,
       });
       if (error) {
-        setErrorMessage(error.message);
+        setRetryAction('sign-in');
+        setServerError(error);
       }
     } catch (error) {
-      setErrorMessage(messageFrom(error));
+      setRetryAction('sign-in');
+      setServerError(error);
     } finally {
       setSubmitting(false);
     }
@@ -54,10 +52,11 @@ export function SignInScreen({ onShowSignUp }: SignInScreenProps) {
 
   async function resetPassword() {
     const normalizedEmail = email.trim();
-    setErrorMessage(null);
+    setLocalError(null);
+    setServerError(null);
     setNotice(null);
     if (!normalizedEmail) {
-      setErrorMessage('Enter your email address first.');
+      setLocalError('Enter your email address first.');
       return;
     }
 
@@ -67,12 +66,14 @@ export function SignInScreen({ onShowSignUp }: SignInScreenProps) {
         redirectTo: passwordRecoveryRedirect(),
       });
       if (error) {
-        setErrorMessage(error.message);
+        setRetryAction('reset');
+        setServerError(error);
       } else {
         setNotice('Check your email for a password reset link.');
       }
     } catch (error) {
-      setErrorMessage(messageFrom(error));
+      setRetryAction('reset');
+      setServerError(error);
     } finally {
       setSubmitting(false);
     }
@@ -102,7 +103,18 @@ export function SignInScreen({ onShowSignUp }: SignInScreenProps) {
         style={styles.input}
         value={password}
       />
-      {errorMessage ? <AppText accessibilityRole="alert">{errorMessage}</AppText> : null}
+      {localError ? <AppText accessibilityRole="alert">{localError}</AppText> : null}
+      {serverError ? (
+        <ErrorState
+          error={serverError}
+          onRetry={retryAction === 'reset'
+            ? () => void resetPassword()
+            : retryAction === 'sign-in'
+              ? () => void signIn()
+              : undefined}
+          retrying={submitting}
+        />
+      ) : null}
       {notice ? <AppText accessibilityLiveRegion="polite">{notice}</AppText> : null}
       <AppButton
         accessibilityLabel="Sign in"

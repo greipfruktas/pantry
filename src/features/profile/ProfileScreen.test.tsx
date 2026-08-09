@@ -9,6 +9,17 @@ vi.mock('@/src/features/auth/AuthProvider', () => ({
   useAuth: () => ({ user: { id: 'user-1' } }),
 }));
 
+vi.mock('@/src/lib/persisted-drafts', () => ({
+  clearDraft: vi.fn().mockResolvedValue(undefined),
+  loadDraft: vi.fn().mockResolvedValue(null),
+  saveDraft: vi.fn().mockResolvedValue(undefined),
+}));
+
+vi.mock('./privacy-api', () => ({
+  deleteAccountData: vi.fn().mockResolvedValue(undefined),
+  deleteStoredScans: vi.fn().mockResolvedValue({ deletedObjects: 0, deletedRecords: 0 }),
+}));
+
 vi.mock('./profile-repository', () => ({
   profileRepository: {
     getRestrictions: vi.fn(),

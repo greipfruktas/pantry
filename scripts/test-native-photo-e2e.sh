@@ -164,4 +164,4 @@ EXPO_PUBLIC_SUPABASE_ANON_KEY="$ANON_KEY" \
   --no-bundler --port "$E2E_METRO_PORT"
 
 APP_ID="$APP_ID" E2E_EMAIL="$E2E_EMAIL" E2E_PASSWORD="$E2E_PASSWORD" \
-  maestro --device "$E2E_ANDROID_DEVICE" test tests/e2e/mobile-photo.yaml
+  maestro --device "$E2E_ANDROID_DEVICE" test tests/e2e/manual-mobile.yaml tests/e2e/mobile-photo.yaml

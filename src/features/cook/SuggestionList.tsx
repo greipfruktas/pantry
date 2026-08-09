@@ -42,7 +42,9 @@ export function SuggestionList({
             .filter((name) => available.has(name) && !isImplicitWater(name)),
         );
         const optional = recipe.ingredients.filter(({ classification, name }) => (
-          classification === 'optional' && !available.has(normalizeIngredientName(name))
+          classification === 'optional'
+          && !isImplicitWater(name)
+          && !available.has(normalizeIngredientName(name))
         ));
         const calories = recipe.nutrition.perServing?.calories;
 
@@ -55,8 +57,12 @@ export function SuggestionList({
             style={({ pressed }) => [styles.card, pressed && styles.cardPressed]}
           >
             <AppText variant="label">{recipe.title}</AppText>
-            <AppText color="muted">Estimated time: about {recipe.steps.length * 10} min</AppText>
-            <AppText color="muted">Difficulty: {difficulty(recipe)}</AppText>
+            <AppText color="muted">
+              Estimated time: about {recipe.steps.length * 10} min (step-count heuristic)
+            </AppText>
+            <AppText color="muted">
+              Estimated difficulty: {difficulty(recipe)} (step-count heuristic)
+            </AppText>
             <AppText color="muted">
               Ingredient coverage: {usedAvailable.size} of {available.size}
             </AppText>

@@ -158,8 +158,8 @@ export function PhotoInput({ onConfirmed, stageTimeoutMs }: PhotoInputProps) {
         </AppButton>
       ) : null}
       <AppText color="muted">
-        Camera access is requested after you tap. Your photo is uploaded privately for recognition
-        as a temporary scan.
+        Camera access is requested after you tap. Your photo is uploaded privately and retained for
+        at most 24 hours for recognition.
       </AppText>
       {error ? (
         <View accessibilityRole="alert">

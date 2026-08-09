@@ -1,9 +1,17 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { NutritionResult } from '@/src/domain/nutrition';
 import { recipeFixture } from '@/src/domain/test-fixtures';
 import { RecipeDetailScreen } from './RecipeDetailScreen';
+
+vi.mock('@/src/lib/persisted-drafts', () => ({
+  clearDraft: vi.fn(),
+  loadDraft: vi.fn(),
+  saveDraft: vi.fn(),
+}));
+
+import { clearDraft, loadDraft, saveDraft } from '@/src/lib/persisted-drafts';
 
 vi.mock('react-native', async (importOriginal) => {
   const reactNative = await importOriginal<typeof import('react-native')>();
@@ -20,6 +28,13 @@ vi.mock('react-native-safe-area-context', () => ({ SafeAreaView: 'SafeAreaView' 
 
 afterEach(() => {
   vi.useRealTimers();
+});
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.mocked(loadDraft).mockResolvedValue(null);
+  vi.mocked(saveDraft).mockResolvedValue(undefined);
+  vi.mocked(clearDraft).mockResolvedValue(undefined);
 });
 
 function estimatedRecipe() {
@@ -47,6 +62,56 @@ function deferred<T>() {
 }
 
 describe('RecipeDetailScreen', () => {
+  it('restores an owner-scoped quantity draft and clears it only after a successful retry', async () => {
+    const recipe = estimatedRecipe();
+    vi.mocked(loadDraft).mockResolvedValue({
+      confirmationRevision: 0,
+      drafts: [{
+        amount: 1.5,
+        amountText: '1.5',
+        confirmed: false,
+        included: true,
+        unitText: 'each',
+      }],
+      recipe: {
+        ...recipe,
+        ingredients: [{ amount: 1.5, name: 'egg', unit: 'each' }],
+        servings: 3,
+      },
+      recipeId: recipe.id,
+    });
+    const onSaveGenerated = vi.fn()
+      .mockRejectedValueOnce(new Error('network request failed'))
+      .mockResolvedValueOnce(undefined);
+    render(
+      <RecipeDetailScreen
+        calculateNutrition={vi.fn()}
+        loadRecipe={async () => recipe}
+        onSaveGenerated={onSaveGenerated}
+        ownerId="owner-1"
+        recipeId={recipe.id}
+      />,
+    );
+
+    expect(await screen.findByText('3 servings')).toBeTruthy();
+    expect(screen.getByLabelText('Amount for egg').props.value).toBe('1.5');
+    fireEvent.changeText(screen.getByLabelText('Amount for egg'), '2.25');
+    await waitFor(() => expect(saveDraft).toHaveBeenCalledWith(
+      `generated-recipe:${recipe.id}`,
+      expect.objectContaining({ recipeId: recipe.id }),
+      'owner-1',
+    ));
+
+    fireEvent.press(screen.getByLabelText('Save recipe'));
+    expect(await screen.findByText('You’re offline')).toBeTruthy();
+    expect(screen.getByLabelText('Amount for egg').props.value).toBe('2.25');
+    expect(clearDraft).not.toHaveBeenCalled();
+    fireEvent.press(screen.getByLabelText('Try again'));
+
+    await waitFor(() => expect(onSaveGenerated).toHaveBeenCalledTimes(2));
+    expect(clearDraft).toHaveBeenCalledWith(`generated-recipe:${recipe.id}`, 'owner-1');
+  });
+
   it('offers an authenticated personal snapshot action for the persisted generated recipe', async () => {
     const onSaveGenerated = vi.fn().mockResolvedValue(undefined);
     render(

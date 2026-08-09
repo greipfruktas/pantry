@@ -4,6 +4,7 @@ import { StyleSheet, TextInput } from 'react-native';
 import { supabase } from '@/src/lib/supabase';
 import { tokens } from '@/src/theme/tokens';
 import { AppButton } from '@/src/ui/Button';
+import { ErrorState } from '@/src/ui/ErrorState';
 import { Screen } from '@/src/ui/Screen';
 import { AppText } from '@/src/ui/Text';
 
@@ -20,7 +21,7 @@ export function InvalidPasswordRecoveryScreen({
 }: InvalidPasswordRecoveryScreenProps) {
   return (
     <Screen contentContainerStyle={styles.content}>
-      <AppText variant="title">Reset link expired</AppText>
+      <AppText accessibilityRole="header" variant="title">Reset link expired</AppText>
       <AppText accessibilityRole="alert">
         This password reset link is invalid or has expired.
       </AppText>
@@ -36,16 +37,18 @@ export function PasswordRecoveryScreen({ onComplete }: PasswordRecoveryScreenPro
   const [password, setPassword] = useState('');
   const [confirmation, setConfirmation] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [localError, setLocalError] = useState<string | null>(null);
+  const [serverError, setServerError] = useState<unknown>(null);
 
   async function savePassword() {
-    setErrorMessage(null);
+    setLocalError(null);
+    setServerError(null);
     if (password.length < 8) {
-      setErrorMessage('Use at least eight characters.');
+      setLocalError('Use at least eight characters.');
       return;
     }
     if (password !== confirmation) {
-      setErrorMessage('Passwords do not match.');
+      setLocalError('Passwords do not match.');
       return;
     }
 
@@ -53,12 +56,12 @@ export function PasswordRecoveryScreen({ onComplete }: PasswordRecoveryScreenPro
     try {
       const { error } = await supabase.auth.updateUser({ password });
       if (error) {
-        setErrorMessage(error.message);
+        setServerError(error);
         return;
       }
       onComplete();
     } catch (error) {
-      setErrorMessage(error instanceof Error ? error.message : 'Unable to update your password.');
+      setServerError(error);
     } finally {
       setSubmitting(false);
     }
@@ -66,7 +69,7 @@ export function PasswordRecoveryScreen({ onComplete }: PasswordRecoveryScreenPro
 
   return (
     <Screen contentContainerStyle={styles.content}>
-      <AppText variant="title">Set a new password</AppText>
+      <AppText accessibilityRole="header" variant="title">Set a new password</AppText>
       <AppText color="muted">Choose a new password before continuing to your recipes.</AppText>
       <AppText variant="label">New password</AppText>
       <TextInput
@@ -88,7 +91,14 @@ export function PasswordRecoveryScreen({ onComplete }: PasswordRecoveryScreenPro
         style={styles.input}
         value={confirmation}
       />
-      {errorMessage ? <AppText accessibilityRole="alert">{errorMessage}</AppText> : null}
+      {localError ? <AppText accessibilityRole="alert">{localError}</AppText> : null}
+      {serverError ? (
+        <ErrorState
+          error={serverError}
+          onRetry={() => void savePassword()}
+          retrying={submitting}
+        />
+      ) : null}
       <AppButton
         accessibilityLabel="Save new password"
         loading={submitting}

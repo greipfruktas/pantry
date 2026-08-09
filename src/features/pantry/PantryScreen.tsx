@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { tokens } from '@/src/theme/tokens';
+import { useAuth } from '@/src/features/auth/AuthProvider';
 import { Screen } from '@/src/ui/Screen';
 import { AppText } from '@/src/ui/Text';
 import { PantryItemForm } from './PantryItemForm';
@@ -14,14 +15,16 @@ function quantityLabel(item: PantryItem) {
 }
 
 export function PantryScreen() {
+  const { user } = useAuth();
   const { create, error, items, loading, remove, saving, update } = usePantry();
   const [editing, setEditing] = useState<PantryItem | null>(null);
 
   return (
     <Screen>
-      <AppText variant="title">Pantry</AppText>
+      <AppText accessibilityRole="header" variant="title">Pantry</AppText>
       <AppText color="muted">Keep ingredients synced and ready for your next recipe.</AppText>
       <PantryItemForm
+        draftName={`pantry:${editing?.id ?? 'new'}`}
         initialValue={editing ? {
           name: editing.name,
           quantity: editing.quantity,
@@ -37,6 +40,7 @@ export function PantryScreen() {
             await create(input);
           }
         }}
+        ownerId={user?.id}
         saving={saving}
       />
       <AppText variant="label">Your ingredients</AppText>

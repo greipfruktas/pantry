@@ -225,6 +225,7 @@ describe('native photo executable harness', () => {
     );
     const documentation = readFileSync(resolve(PROJECT_ROOT, 'tests/e2e/README.md'), 'utf8');
     const flow = readFileSync(resolve(PROJECT_ROOT, 'tests/e2e/mobile-photo.yaml'), 'utf8');
+    const manualFlow = readFileSync(resolve(PROJECT_ROOT, 'tests/e2e/manual-mobile.yaml'), 'utf8');
 
     expect(packageJson.scripts['e2e:native-photo']).toBe('bash scripts/test-native-photo-e2e.sh');
     expect(statSync(scriptPath).mode & 0o111).not.toBe(0);
@@ -253,7 +254,9 @@ describe('native photo executable harness', () => {
     expect(script.indexOf('preflight.ts')).toBeLessThan(script.indexOf('supabase db reset'));
     expect(script).toContain('expo "run:${E2E_PLATFORM}" --device "$E2E_ANDROID_DEVICE"');
     expect(script).toContain('--app-id "$APP_ID"');
-    expect(script).toContain('maestro --device "$E2E_ANDROID_DEVICE" test');
+    expect(script).toContain(
+      'maestro --device "$E2E_ANDROID_DEVICE" test tests/e2e/manual-mobile.yaml tests/e2e/mobile-photo.yaml',
+    );
     expect(documentation).toContain('npm run e2e:native-photo');
     expect(documentation).toContain('E2E_ANDROID_DEVICE');
     expect(documentation).toContain('iOS Simulator cannot launch');
@@ -264,6 +267,9 @@ describe('native photo executable harness', () => {
     expect(flow).toContain('clearState: true');
     expect(flow).not.toContain('Add Tomato to recognized ingredients');
     expect(flow).not.toContain('Add Basil to recognized ingredients');
+    expect(manualFlow).toContain('- assertVisible: "What can we cook?"');
+    expect(manualFlow).toContain('- assertVisible: "Recipe suggestions"');
+    expect(manualFlow).toContain('- assertVisible: "Recipes"');
 
     const productionSources = [
       ...sourceFiles(resolve(PROJECT_ROOT, 'app')),
