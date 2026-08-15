@@ -76,10 +76,16 @@ grant execute on function tests.get_supabase_uid(text) to authenticated;
 
 begin;
 
-select plan(19);
+select plan(21);
 
-select tests.create_supabase_user('owner');
-select tests.create_supabase_user('other');
+select lives_ok(
+  $$ select tests.create_supabase_user('owner') $$,
+  'creating an auth user also creates its profile without invoking photo-only fields'
+);
+select lives_ok(
+  $$ select tests.create_supabase_user('other') $$,
+  'the auth user profile trigger remains safe for subsequent signups'
+);
 insert into public.pantry_items(user_id, name)
 values (tests.get_supabase_uid('owner'), 'milk');
 insert into public.allergy_exclusions(user_id, allergen, normalized_name)

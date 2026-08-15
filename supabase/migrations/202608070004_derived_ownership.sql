@@ -19,7 +19,7 @@ begin
   end if;
 
   if tg_table_name = 'photo_scans'
-    and new.storage_path not like new.user_id::text || '/%'
+    and (to_jsonb(new) ->> 'storage_path') not like new.user_id::text || '/%'
   then
     raise check_violation using message = 'photo scan path must begin with its owner id';
   end if;
