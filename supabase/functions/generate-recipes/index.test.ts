@@ -234,11 +234,29 @@ testCase('recipe provider omits approved null ingredient fields but preserves un
   assert.equal(await generatedRecipeCount(), 0);
 });
 
+testCase('recipe provider rejects missing or malformed Groq assistant content', async () => {
+  for (const envelope of [
+    {},
+    { choices: [] },
+    { choices: [{ message: {} }] },
+    { choices: [{ message: { content: '' } }] },
+    { choices: [{ message: { content: '{not-json' } }] },
+  ]) {
+    const provider = new RecipeAiProvider(providerOptions(
+      (async () => Response.json(envelope)) as typeof fetch,
+    ));
+    await assert.rejects(
+      () => provider.generate({ ...requestFixture(), candidateCount: 3, dietaryPreferenceIds: [] }),
+      (error) => error instanceof RecipeProviderError && error.code === 'INVALID_OUTPUT',
+    );
+  }
+});
+
 testCase('retries malformed JSON from a successful provider response twice before returning unsafe', async () => {
   let calls = 0;
   const provider = new RecipeAiProvider(providerOptions((async () => {
     calls += 1;
-    return new Response('{not-json', { status: 200 });
+    return Response.json({ choices: [{ message: { content: '{not-json' } }] });
   }) as typeof fetch));
 
   const response = await invokeGenerate({}, provider);
@@ -339,21 +357,24 @@ testCase('bounds a streamed successful provider response and retries it as inval
   let cancelled = 0;
   let aborted = 0;
   let pulls = 0;
+  const oversizedGroqEnvelope = new TextEncoder().encode(JSON.stringify({
+    choices: [{ message: { content: JSON.stringify({ recipes: [] }) } }],
+  }));
   const fetcher = (async (_: RequestInfo | URL, init?: RequestInit) => {
     calls += 1;
     init?.signal?.addEventListener('abort', () => {
       aborted += 1;
     }, { once: true });
-    let emitted = 0;
+    let offset = 0;
     const body = new ReadableStream<Uint8Array>({
       cancel() {
         cancelled += 1;
       },
       pull(controller) {
         pulls += 1;
-        emitted += 1;
-        controller.enqueue(new TextEncoder().encode('xxxxxxxx'));
-        if (emitted === 1_000) controller.close();
+        controller.enqueue(oversizedGroqEnvelope.slice(offset, offset + 8));
+        offset += 8;
+        if (offset >= oversizedGroqEnvelope.byteLength) controller.close();
       },
     });
     return new Response(body, { status: 200 });

@@ -203,7 +203,8 @@ export class RecipeAiProvider implements RecipeProvider {
       }
 
       try {
-        return parseGroqCompletion(JSON.parse(text));
+        const envelope = JSON.parse(text) as unknown;
+        return parseGroqCompletion(envelope);
       } catch {
         throw new RecipeProviderError('INVALID_OUTPUT');
       }
