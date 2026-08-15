@@ -40,7 +40,7 @@
     "babel-preset-expo": "~54.0.12",
     "deno-bin": "^2.2.7",
     "react-test-renderer": "19.1.0",
-    "supabase": "^2.112.0",
+    "supabase": "2.111.0",
     "typescript": "~5.9.2",
     "vitest": "^3.2.4"
   }

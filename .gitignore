@@ -2,8 +2,11 @@
 .worktrees/
 node_modules/
 .expo/
+supabase/.temp/
 dist/
 *.log
+.env.local
+.env.*.local
 playwright-report/
 test-results/
 work/
