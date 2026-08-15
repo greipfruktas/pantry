@@ -16,18 +16,41 @@ function json(body: unknown, status = 200): Response {
   });
 }
 
-function validRecipeRequest(value: unknown): value is FixtureRecipeRequest {
-  if (typeof value !== 'object' || value === null) return false;
-  const request = value as Partial<FixtureRecipeRequest>;
-  return request.candidateCount === 3 &&
-    Array.isArray(request.ingredients) &&
-    request.ingredients.length > 0 &&
-    request.ingredients.every((ingredient) => (
+function recipeRequestFromGroqRequest(value: unknown): FixtureRecipeRequest | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const messages = (value as { messages?: unknown }).messages;
+  if (!Array.isArray(messages)) return null;
+  const userMessage = messages.find((message) => (
+    typeof message === 'object' && message !== null &&
+    (message as { role?: unknown }).role === 'user'
+  ));
+  if (!userMessage || typeof (userMessage as { content?: unknown }).content !== 'string') {
+    return null;
+  }
+
+  let request: { candidateCount?: unknown; ingredients?: unknown; servings?: unknown };
+  try {
+    request = JSON.parse((userMessage as { content: string }).content) as {
+      candidateCount?: unknown;
+      ingredients?: unknown;
+      servings?: unknown;
+    };
+  } catch {
+    return null;
+  }
+
+  const { candidateCount, ingredients, servings } = request;
+  return candidateCount === 3 &&
+    Array.isArray(ingredients) &&
+    ingredients.length > 0 &&
+    ingredients.every((ingredient) => (
       typeof ingredient === 'string' && ingredient.trim().length > 0
     )) &&
-    typeof request.requestedServings === 'number' &&
-    Number.isFinite(request.requestedServings) &&
-    request.requestedServings > 0;
+    typeof servings === 'number' &&
+    Number.isFinite(servings) &&
+    servings > 0
+    ? { candidateCount, ingredients, requestedServings: servings }
+    : null;
 }
 
 async function parsedJson(request: Request): Promise<unknown> {
@@ -64,23 +87,25 @@ export function createFixtureProviderHandler(fixtureKey: string) {
     }
 
     if (pathname === '/recipes') {
-      if (!validRecipeRequest(body)) return json({ error: 'invalid_request' }, 400);
-      const joinedIngredients = body.ingredients.join(' and ');
-      return json({
-        recipes: Array.from({ length: body.candidateCount }, (_, index) => ({
+      const recipeRequest = recipeRequestFromGroqRequest(body);
+      if (!recipeRequest) return json({ error: 'invalid_request' }, 400);
+      const joinedIngredients = recipeRequest.ingredients.join(' and ');
+      const recipes = {
+        recipes: Array.from({ length: recipeRequest.candidateCount }, (_, index) => ({
           id: `fixture-recipe-${index + 1}`,
-          ingredients: body.ingredients.map((name) => ({ amount: 1, name, unit: 'item' })),
+          ingredients: recipeRequest.ingredients.map((name) => ({ amount: 1, name, unit: 'item' })),
           nutrition: {
             perServing: null,
             status: 'incomplete',
             totals: null,
             unmatched: [],
           },
-          servings: body.requestedServings,
+          servings: recipeRequest.requestedServings,
           steps: ['Combine the fixture ingredients and serve.'],
           title: `Fixture ${joinedIngredients} Bowl ${index + 1}`,
         })),
-      });
+      };
+      return json({ choices: [{ message: { content: JSON.stringify(recipes) } }] });
     }
 
     return json({ error: 'not_found' }, 404);
