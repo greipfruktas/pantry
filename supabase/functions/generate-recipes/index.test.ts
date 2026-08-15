@@ -153,6 +153,55 @@ testCase('retries invalid provider output twice and never persists a partial bat
   assert.equal(await generatedRecipeCount(), 0);
 });
 
+testCase('recipe provider sends Groq strict structured output and extracts assistant JSON', async () => {
+  let capturedUrl = '';
+  let capturedAuthorization = '';
+  let capturedBody: Record<string, unknown> = {};
+  const expected = {
+    recipes: Array.from({ length: 3 }, (_, index) => recipeFixture({ id: `groq-${index}` })),
+  };
+  const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    capturedUrl = String(input);
+    capturedAuthorization = new Headers(init?.headers).get('authorization') ?? '';
+    capturedBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    return Response.json({
+      choices: [{ message: { content: JSON.stringify(expected), role: 'assistant' } }],
+    });
+  }) as typeof fetch;
+  const provider = new RecipeAiProvider({
+    apiKey: 'test-key',
+    endpoint: 'https://api.groq.com/openai/v1/chat/completions',
+    fetcher,
+    model: 'openai/gpt-oss-120b',
+  });
+
+  const result = await provider.generate({
+    ...requestFixture(),
+    candidateCount: 3,
+    dietaryPreferenceIds: ['vegetarian'],
+  });
+
+  assert.deepEqual(result, expected);
+  assert.equal(capturedUrl, 'https://api.groq.com/openai/v1/chat/completions');
+  assert.equal(capturedAuthorization, 'Bearer test-key');
+  assert.equal(capturedBody.model, 'openai/gpt-oss-120b');
+  assert.equal((capturedBody.messages as unknown[]).length, 2);
+  const format = capturedBody.response_format as {
+    type: string;
+    json_schema: {
+      name: string;
+      strict: boolean;
+      schema: { required: string[]; properties: { recipes: { minItems: number; maxItems: number } } };
+    };
+  };
+  assert.equal(format.type, 'json_schema');
+  assert.equal(format.json_schema.name, 'pantry_recipe_candidates');
+  assert.equal(format.json_schema.strict, true);
+  assert.deepEqual(format.json_schema.schema.required, ['recipes']);
+  assert.equal(format.json_schema.schema.properties.recipes.minItems, 3);
+  assert.equal(format.json_schema.schema.properties.recipes.maxItems, 3);
+});
+
 testCase('retries malformed JSON from a successful provider response twice before returning unsafe', async () => {
   let calls = 0;
   const provider = new RecipeAiProvider(providerOptions((async () => {
