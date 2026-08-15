@@ -124,6 +124,12 @@ toolchain are release-gate prerequisites.
 - [ ] Edge secrets: `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `RECIPE_AI_API_KEY`,
   `RECIPE_AI_API_URL`, `RECIPE_AI_MODEL`, `VISION_AI_API_KEY`, `VISION_AI_API_URL`,
   `VISION_AI_MODEL`, `NUTRITION_API_KEY`, `NUTRITION_API_URL`.
+- [ ] Configure the Groq recipe provider with
+  `RECIPE_AI_API_URL=https://api.groq.com/openai/v1/chat/completions` and
+  `RECIPE_AI_MODEL=openai/gpt-oss-120b`. Enter `RECIPE_AI_API_KEY` directly in Supabase Edge
+  Function secrets and never commit it.
+- [ ] Confirm `RECIPE_AI_API_KEY` exists only as a Supabase secret and the project remains on
+  Groq's Free plan.
 - [ ] Optional retention override: `PHOTO_SCAN_RETENTION_HOURS` (default `23`, positive maximum
   `23`). Confirm expiry age plus the scheduler's maximum interval is no greater than 24 hours.
 - [ ] No secret value is committed, embedded in Expo exports, printed in logs, screenshots, or
