@@ -1,5 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react-native';
 import { StyleSheet } from 'react-native';
+import type { ComponentType } from 'react';
 import { expect, it, vi } from 'vitest';
 
 import { GenerationSettings } from './GenerationSettings';
@@ -18,7 +19,7 @@ vi.mock('react-native', async (importOriginal) => {
 
 it('provides a 44 point accessible switch target and toggles it', () => {
   const onAllowOptionalChange = vi.fn();
-  render(
+  const view = render(
     <GenerationSettings
       allowOptional={false}
       onAllowOptionalChange={onAllowOptionalChange}
@@ -32,6 +33,10 @@ it('provides a 44 point accessible switch target and toggles it', () => {
   expect(StyleSheet.flatten(target.props.style)).toEqual(expect.objectContaining({
     minHeight: 44,
     minWidth: 44,
+  }));
+  expect(view.UNSAFE_getByType('RCTSwitch' as unknown as ComponentType).props).toEqual(expect.objectContaining({
+    focusable: false,
+    tabIndex: -1,
   }));
 
   fireEvent.press(target);

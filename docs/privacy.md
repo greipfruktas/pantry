@@ -9,6 +9,7 @@ release. It is an engineering description, not a substitute for legal review.
 | Data | Location | Purpose | Removal |
 | --- | --- | --- | --- |
 | Account identifier and email | Supabase Auth | Sign-in and account ownership | Explicit account deletion |
+| Deleted-account UUID tombstone | Supabase Postgres | Permanently prevent stale/signed upload capabilities from recreating scan data | Retained as a minimal security tombstone after account deletion |
 | Pantry items, profile restrictions, and preferences | Supabase Postgres | Ingredient selection and allergy/dietary rules | Row deletion or account deletion |
 | Generation requests and generated recipes | Supabase Postgres | Recipe generation, safety provenance, and saved-recipe source | Account deletion |
 | Personal recipes, edits, cooking history, favorites, and nutrition provenance | Supabase Postgres | Account-synced recipe library | Recipe/account deletion as exposed by the product |
@@ -33,7 +34,7 @@ keys, or photo bytes. Authentication forms deliberately do not use persisted dra
   closed for larger or invalid values.
 - `delete-expired-scans` is an owner-independent maintenance function authenticated only with the
   deployment's service-role bearer token. Schedule it at least hourly and alert on missed runs.
-- Cleanup recursively reads scan records and Storage metadata at every folder depth, deletes
+- Cleanup keyset-pages scan records and Storage metadata directly (independent of folder depth), deletes
   objects for expired records, deletes retention-expired orphan objects, and only then deletes
   expired records. A path still referenced by a current record is retained. Current records and
   current unreferenced objects are left untouched. Repeating a successful cleanup is idempotent.
@@ -53,15 +54,21 @@ The Profile screen explains photo retention and provides two explicit controls:
   scan objects before scan rows and deletes the Supabase Auth user last. Before deletion it writes
   a service-controlled tombstone that blocks Storage inserts/updates from both current and stale
   JWTs, waits for earlier Storage writes to finish, and recursively sweeps owner objects twice.
-  A narrow database trigger also rejects privileged redemption of a signed or resumable upload
-  capability issued before deletion began. The tombstone intentionally remains after Auth deletion.
+  A narrow database trigger rejects final object creation from a signed or resumable upload
+  capability issued before deletion began. A pre-existing resumable capability can still append to
+  Storage's temporary multipart area until the Storage service expires it, but it cannot complete
+  into `storage.objects`; this temporary area is not exposed by the public Storage cleanup API.
+  Deployments must keep the Storage resumable-upload expiry at or below its one-hour default and
+  monitor temporary-upload cleanup. The tombstone intentionally remains after Auth deletion.
   Database ownership and cascades remove the account's pantry, restrictions, generated data,
   personal recipes, history, and favorites.
 
-Local drafts are cleared only after the server confirms account deletion, so a transient remote
-failure preserves recovery data. Local draft/session cleanup is best effort and never changes a
-confirmed server deletion into a false failure; if either local operation fails, the app explicitly
-instructs the user to clear app/site storage before another person uses the device.
+Local drafts are normally cleared only after the server confirms account deletion, so a definite
+remote rejection preserves recovery data. If the deletion response is lost or times out, the
+outcome is ambiguous: the app takes the privacy-first path of retiring local drafts and signing out,
+then tells the user to sign in again to verify deletion and retry if the account remains. Local
+draft/session cleanup is best effort and never changes a confirmed server deletion into a false
+failure; the signed-out screen carries any cleanup warning across the auth transition.
 
 The account-data function authenticates the caller's JWT and derives the owner ID server-side. It
 does not accept a user ID from the request body. Account deletion is irreversible, so support
@@ -80,6 +87,7 @@ with serious allergies should independently verify ingredients and cross-contami
 Before release, verify private bucket policies and row-level security using the pgTAP suite, invoke
 retention cleanup against seeded expired/current/orphan fixtures, and record the scheduler's last
 successful run and deletion counts. Verify a privileged insert cannot bypass an account tombstone,
-including when redeeming a previously issued upload capability. Confirm that application bundles
+including finalizing a previously issued upload capability, and verify incomplete multipart data
+expires within the configured Storage window. Confirm that application bundles
 contain only the public Supabase URL and anonymous key and that no provider or service-role secret
 appears in tracked files.

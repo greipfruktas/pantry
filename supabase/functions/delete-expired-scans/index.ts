@@ -1,10 +1,10 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
-import { listStorageObjectsRecursively } from '../_shared/list-storage.ts';
-
 // The one-hour safety margin lets an hourly scheduler uphold the public 24-hour maximum.
 const DEFAULT_RETENTION_MS = 23 * 60 * 60 * 1_000;
+const DEFAULT_CLEANUP_TIMEOUT_MS = 50_000;
 const PAGE_SIZE = 1_000;
+const DELETE_BATCH_SIZE = 100;
 
 interface EnvironmentReader {
   get(name: string): string | undefined;
@@ -23,7 +23,7 @@ export interface StoredScanObject {
 
 export interface ScanCleanupRepository {
   listScans(): Promise<PhotoScanCleanupRecord[]>;
-  listStorageObjects(): Promise<StoredScanObject[]>;
+  visitStorageObjects(visitor: (object: StoredScanObject) => Promise<void>): Promise<void>;
   removeScanRecord(id: string): Promise<void>;
   removeStorageObject(path: string): Promise<void>;
 }
@@ -33,6 +33,7 @@ export interface DeleteExpiredScansDependencies {
   createRepository(): ScanCleanupRepository;
   now?: () => Date;
   retentionMs?: number;
+  cleanupTimeoutMs?: number;
 }
 
 function timestampBefore(value: string | null | undefined, cutoff: Date): boolean {
@@ -44,37 +45,56 @@ export async function cleanupExpiredScans(
   repository: ScanCleanupRepository,
   cutoff: Date,
 ): Promise<{ deletedObjects: number; deletedRecords: number }> {
-  const [scans, objects] = await Promise.all([
-    repository.listScans(),
-    repository.listStorageObjects(),
-  ]);
+  const scans = await repository.listScans();
   const expiredScans = scans.filter((scan) => timestampBefore(scan.createdAt, cutoff));
   const referencedPaths = new Set(scans.map((scan) => scan.storagePath));
   const expiredScanPaths = new Set(expiredScans.map((scan) => scan.storagePath));
   const currentScanPaths = new Set(
     scans.filter((scan) => !timestampBefore(scan.createdAt, cutoff)).map((scan) => scan.storagePath),
   );
-  const pathsToRemove = new Set<string>();
-
-  for (const object of objects) {
+  let deletedObjects = 0;
+  let deletionFailed = false;
+  const failedPaths = new Set<string>();
+  let pendingPaths: string[] = [];
+  const flushPaths = async () => {
+    const batch = pendingPaths;
+    pendingPaths = [];
+    const results = await Promise.allSettled(batch.map((path) => repository.removeStorageObject(path)));
+    results.forEach((result, index) => {
+      if (result.status === 'fulfilled') deletedObjects += 1;
+      else {
+        deletionFailed = true;
+        failedPaths.add(batch[index]);
+      }
+    });
+  };
+  await repository.visitStorageObjects(async (object) => {
     if (
       (expiredScanPaths.has(object.path) && !currentScanPaths.has(object.path)) ||
       (!referencedPaths.has(object.path) && timestampBefore(object.createdAt, cutoff))
     ) {
-      pathsToRemove.add(object.path);
+      pendingPaths.push(object.path);
+      if (pendingPaths.length >= DELETE_BATCH_SIZE) await flushPaths();
+    }
+  });
+  if (pendingPaths.length > 0) await flushPaths();
+  let deletedRecords = 0;
+  const removableScans = expiredScans.filter((scan) => !failedPaths.has(scan.storagePath));
+  for (let index = 0; index < removableScans.length; index += DELETE_BATCH_SIZE) {
+    const results = await Promise.allSettled(removableScans.slice(index, index + DELETE_BATCH_SIZE).map((scan) => (
+      repository.removeScanRecord(scan.id)
+    )));
+    for (const result of results) {
+      if (result.status === 'fulfilled') deletedRecords += 1;
+      else deletionFailed = true;
     }
   }
 
-  for (const path of pathsToRemove) {
-    await repository.removeStorageObject(path);
-  }
-  for (const scan of expiredScans) {
-    await repository.removeScanRecord(scan.id);
-  }
+  if (deletionFailed) throw new Error('CLEANUP_PARTIAL_FAILURE');
 
   return {
-    deletedObjects: pathsToRemove.size,
-    deletedRecords: expiredScans.length,
+    deletedObjects,
+    deletedRecords,
   };
 }
 
@@ -83,6 +103,20 @@ function response(body: unknown, status: number): Response {
     headers: { 'cache-control': 'no-store', 'content-type': 'application/json' },
     status,
   });
+}
+
+async function withCleanupDeadline<T>(operation: Promise<T>, timeoutMs: number): Promise<T> {
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      operation,
+      new Promise<never>((_resolve, reject) => {
+        timeout = setTimeout(() => reject(new Error('CLEANUP_TIMEOUT')), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timeout !== undefined) clearTimeout(timeout);
+  }
 }
 
 export function createDeleteExpiredScansHandler(dependencies: DeleteExpiredScansDependencies) {
@@ -100,7 +134,12 @@ export function createDeleteExpiredScansHandler(dependencies: DeleteExpiredScans
     }
     const cutoff = new Date((dependencies.now ?? (() => new Date()))().getTime() - retentionMs);
     try {
-      const result = await cleanupExpiredScans(dependencies.createRepository(), cutoff);
+      const cleanupTimeoutMs = dependencies.cleanupTimeoutMs ?? DEFAULT_CLEANUP_TIMEOUT_MS;
+      if (!Number.isFinite(cleanupTimeoutMs) || cleanupTimeoutMs <= 0) throw new Error('CLEANUP_UNAVAILABLE');
+      const result = await withCleanupDeadline(
+        cleanupExpiredScans(dependencies.createRepository(), cutoff),
+        cleanupTimeoutMs,
+      );
       return response(result, 200);
     } catch {
       return response({ error: { code: 'CLEANUP_UNAVAILABLE' } }, 503);
@@ -114,16 +153,20 @@ interface PhotoScanRow {
   storage_path: string;
 }
 
+interface StorageObjectRow { created_at: string | null; name: string }
+
 export class SupabaseScanCleanupRepository implements ScanCleanupRepository {
   constructor(private readonly client: SupabaseClient) {}
 
   async listScans(): Promise<PhotoScanCleanupRecord[]> {
     const scans: PhotoScanCleanupRecord[] = [];
-    for (let offset = 0; ; offset += PAGE_SIZE) {
+    let cursor = '00000000-0000-0000-0000-000000000000';
+    for (;;) {
       const { data, error } = await this.client.from('photo_scans')
         .select('id, storage_path, created_at')
+        .gt('id', cursor)
         .order('id', { ascending: true })
-        .range(offset, offset + PAGE_SIZE - 1);
+        .limit(PAGE_SIZE);
       if (error) throw new Error('SCAN_LIST_FAILED');
       const rows = (data ?? []) as PhotoScanRow[];
       scans.push(...rows.map((row) => ({
@@ -132,19 +175,24 @@ export class SupabaseScanCleanupRepository implements ScanCleanupRepository {
         storagePath: row.storage_path,
       })));
       if (rows.length < PAGE_SIZE) return scans;
+      cursor = rows[rows.length - 1].id;
     }
   }
 
-  async listStorageObjects(): Promise<StoredScanObject[]> {
-    const bucket = this.client.storage.from('food-scans');
-    return await listStorageObjectsRecursively(async (prefix, offset, limit) => {
-      const { data, error } = await bucket.list(prefix, {
-        limit,
-        offset,
-        sortBy: { column: 'name', order: 'asc' },
+  async visitStorageObjects(visitor: (object: StoredScanObject) => Promise<void>): Promise<void> {
+    let cursor = '';
+    for (;;) {
+      const { data, error } = await this.client.rpc('list_food_scan_objects_page', {
+        after_name: cursor,
+        owner_prefix: null,
+        page_size: PAGE_SIZE,
       });
-      return { data: data ?? [], error };
-    }, '', PAGE_SIZE);
+      if (error) throw new Error('STORAGE_LIST_FAILED');
+      const page = (data ?? []) as StorageObjectRow[];
+      for (const row of page) await visitor({ createdAt: row.created_at, path: row.name });
+      if (page.length < PAGE_SIZE) return;
+      cursor = page[page.length - 1].name;
+    }
   }
 
   async removeScanRecord(id: string): Promise<void> {

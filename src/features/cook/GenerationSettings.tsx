@@ -46,7 +46,7 @@ export function GenerationSettings({
             importantForAccessibility="no-hide-descendants"
             style={styles.switchDecoration}
           >
-            <Switch value={allowOptional} />
+            <Switch focusable={false} tabIndex={-1} value={allowOptional} />
           </View>
         </Pressable>
       </View>

@@ -3,6 +3,7 @@ import { Pressable, StyleSheet, Switch, TextInput, View } from 'react-native';
 
 import { normalizeIngredientName } from '@/src/domain/ingredients';
 import { clearDraft, loadDraft, saveDraft, scheduleDraftSave } from '@/src/lib/persisted-drafts';
+import { useDraftUnmountFlush } from '@/src/lib/use-draft-unmount-flush';
 import { tokens } from '@/src/theme/tokens';
 import { AppButton } from '@/src/ui/Button';
 import { ErrorState } from '@/src/ui/ErrorState';
@@ -63,6 +64,7 @@ export function RestrictionForm({
     customAllergy: '',
     dietaryPreferences: [...initialValue.dietaryPreferences],
   });
+  useDraftUnmountFlush(draftName, ownerId, draftRevision, latestDraft);
 
   useEffect(() => {
     let active = true;
@@ -249,7 +251,7 @@ function ToggleRow({ checked, label, onPress }: { checked: boolean; label: strin
           importantForAccessibility="no-hide-descendants"
           style={styles.switchDecoration}
         >
-          <Switch value={checked} />
+          <Switch focusable={false} tabIndex={-1} value={checked} />
         </View>
       </Pressable>
     </View>

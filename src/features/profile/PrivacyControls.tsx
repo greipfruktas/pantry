@@ -68,9 +68,11 @@ export function PrivacyControls({ ownerId }: { ownerId: string }) {
       const localCleanup = await deleteAccountData('DELETE', ownerId);
       setConfirmAccount(false);
       setConfirmation('');
-      setStatus(localCleanup.draftsCleared && localCleanup.sessionCleared
-        ? 'Account deleted.'
-        : 'Account deleted. Clear this app’s local storage before another person uses this device.');
+      setStatus(!localCleanup.remoteConfirmed
+        ? 'Deletion was requested, but the server response was lost. Sign in again to verify the account is gone; if it remains, retry deletion.'
+        : localCleanup.draftsCleared && localCleanup.sessionCleared
+          ? 'Account deleted.'
+          : 'Account deleted. Clear this app’s local storage before another person uses this device.');
       setRetry(null);
     } catch (deleteError) {
       setError(deleteError);

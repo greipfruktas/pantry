@@ -16,6 +16,7 @@ function deferred<T>() {
 }
 
 const native = vi.hoisted(() => ({
+  setAccessibilityFocus: vi.fn(),
   launchCameraAsync: vi.fn(),
   manipulateAsync: vi.fn(),
   requestCameraPermissionsAsync: vi.fn(),
@@ -41,6 +42,8 @@ vi.mock('react-native', async (importOriginal) => {
   const reactNative = await importOriginal<typeof import('react-native')>();
   return {
     ...reactNative,
+    AccessibilityInfo: { setAccessibilityFocus: native.setAccessibilityFocus },
+    findNodeHandle: vi.fn(() => 42),
     Pressable: 'Pressable',
     Text: 'Text',
     TextInput: 'TextInput',
@@ -179,6 +182,7 @@ describe('PhotoInput on native', () => {
       'Camera access is off. You can still type ingredients above.',
     )).toBeTruthy();
     expect(native.launchCameraAsync).not.toHaveBeenCalled();
+    await waitFor(() => expect(native.setAccessibilityFocus).toHaveBeenCalledWith(42));
   });
 
   it('bounds a stalled permission request and ignores its late result', async () => {

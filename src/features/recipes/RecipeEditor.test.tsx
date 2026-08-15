@@ -65,6 +65,20 @@ describe('RecipeEditor', () => {
     drafts.saveDraft.mockResolvedValue(undefined);
   });
 
+  it('flushes an owner draft when unmounted before the debounce fires', async () => {
+    const recipe = savedRecipe();
+    const view = render(<RecipeEditor onSave={vi.fn()} ownerId="owner-1" recipe={recipe} />);
+    await waitFor(() => expect(drafts.loadDraft).toHaveBeenCalled());
+    fireEvent.changeText(screen.getByLabelText('Recipe title'), 'Unsent edit');
+    view.unmount();
+
+    await waitFor(() => expect(drafts.saveDraft).toHaveBeenCalledWith(
+      `recipe:${recipe.id}`,
+      expect.objectContaining({ title: 'Unsent edit' }),
+      'owner-1',
+    ));
+  });
+
   it('edits title, ingredients, amounts, steps, servings, and notes with the loaded version', async () => {
     const onSave = vi.fn().mockImplementation(async (recipe: UserRecipe) => ({
       ...recipe,

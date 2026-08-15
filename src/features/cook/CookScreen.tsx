@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import type { IngredientInput } from '@/src/domain/ingredients';
@@ -8,6 +8,7 @@ import { useAuth } from '@/src/features/auth/AuthProvider';
 import { usePantry } from '@/src/features/pantry/use-pantry';
 import { PhotoInput } from '@/src/features/photo/PhotoInput';
 import { clearDraft, loadDraft, saveDraft, scheduleDraftSave } from '@/src/lib/persisted-drafts';
+import { useDraftUnmountFlush } from '@/src/lib/use-draft-unmount-flush';
 import { tokens } from '@/src/theme/tokens';
 import { AppButton } from '@/src/ui/Button';
 import { ErrorState } from '@/src/ui/ErrorState';
@@ -81,6 +82,13 @@ export function CookScreen({ generate = defaultGenerate, onSubmit }: CookScreenP
   const [submitting, setSubmitting] = useState(false);
   const [draftReady, setDraftReady] = useState(false);
   const draftRevision = useRef(0);
+  const latestDraft = useRef<CookDraft>({
+    allowOptional: false,
+    dietaryOverrideIds: [],
+    ingredients: [],
+    servings: 1,
+  });
+  useDraftUnmountFlush('cook', user?.id, draftRevision, latestDraft);
 
   useEffect(() => {
     let active = true;
@@ -115,6 +123,10 @@ export function CookScreen({ generate = defaultGenerate, onSubmit }: CookScreenP
     };
   }
 
+  useLayoutEffect(() => {
+    latestDraft.current = currentDraft();
+  }, [allowOptional, ingredients, servings]);
+
   async function runGeneration(draft: CookDraft, submittedRevision = draftRevision.current) {
     setLastDraft(draft);
     setLastDraftRevision(submittedRevision);
@@ -122,7 +134,9 @@ export function CookScreen({ generate = defaultGenerate, onSubmit }: CookScreenP
     setRecipes([]);
     setSubmitting(true);
     try {
-      if (user) await saveDraft('cook', draft, user.id).catch(() => undefined);
+      if (user && draftRevision.current === submittedRevision) {
+        await saveDraft('cook', draft, user.id).catch(() => undefined);
+      }
       const result = await generate(draft);
       setRecipes(result.recipes);
       if (draftRevision.current === submittedRevision) {

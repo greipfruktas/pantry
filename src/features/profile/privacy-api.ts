@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 import { clearAllDrafts } from '@/src/lib/persisted-drafts';
 import { supabase } from '@/src/lib/supabase';
+import { publishAccountDeletionNotice } from './account-deletion-notice';
 
 const DeleteResultSchema = z.object({
   deletedObjects: z.number().int().nonnegative(),
@@ -24,8 +25,11 @@ export class PrivacyApiError extends Error {
 
 export interface AccountDeletionResult {
   draftsCleared: boolean;
+  remoteConfirmed: boolean;
   sessionCleared: boolean;
 }
+
+class AmbiguousDeletionError extends Error {}
 
 function parsedErrorCode(data: unknown): PrivacyErrorCode | null {
   const parsed = PrivacyErrorCodeSchema.safeParse(
@@ -153,6 +157,7 @@ async function invoke(action: { action: 'delete-scans' } | {
       PRIVACY_REQUEST_TIMEOUT_MS,
     );
   } catch {
+    if (action.action === 'delete-account') throw new AmbiguousDeletionError();
     throw new PrivacyApiError('DELETE_FAILED');
   }
   const { data, error } = result;
@@ -170,16 +175,28 @@ export async function deleteAccountData(
   confirmation: 'DELETE',
   ownerId: string,
 ): Promise<AccountDeletionResult> {
-  await invoke({ action: 'delete-account', confirmation });
+  let remoteConfirmed = true;
+  try {
+    await invoke({ action: 'delete-account', confirmation });
+  } catch (error) {
+    if (!(error instanceof AmbiguousDeletionError)) throw error;
+    // The request may have deleted Auth after the client lost the response. Retire this
+    // owner's local data and session so a confirmed remote deletion cannot strand it.
+    remoteConfirmed = false;
+  }
   const draftsCleared = await withDeadline(
     () => clearAllDrafts(ownerId, { preventFutureWrites: true }),
     LOCAL_CLEANUP_TIMEOUT_MS,
   ).then(() => true, () => false);
-  if (!draftsCleared) return { draftsCleared: false, sessionCleared: false };
+  publishAccountDeletionNotice(!remoteConfirmed
+    ? 'Deletion was requested, but the server response was lost. Sign in again to verify the account is gone; if it remains, retry deletion.'
+    : draftsCleared
+      ? 'Account deleted.'
+      : 'Account deleted. Clear this app’s local storage before another person uses this device.');
   const sessionCleared = await withDeadline(
     () => supabase.auth.signOut({ scope: 'local' }),
     LOCAL_CLEANUP_TIMEOUT_MS,
   )
     .then(({ error }) => !error, () => false);
-  return { draftsCleared, sessionCleared };
+  return { draftsCleared, remoteConfirmed, sessionCleared };
 }

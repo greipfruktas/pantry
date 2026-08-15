@@ -33,8 +33,9 @@ async function installSession(context: BrowserContext) {
 
 test('syncs cooking history and favorites between two authenticated devices', async ({ baseURL, browser }) => {
   let isFavorite = false;
+  let cookedAt: string | null = null;
   const baseRecipe: UserRecipe = {
-    cookedAt: '2026-08-08T09:00:00.000Z',
+    cookedAt: null,
     id: recipeId,
     ingredients: [{ amount: 2, name: 'tomato', unit: 'each' }],
     isFavorite: false,
@@ -51,7 +52,7 @@ test('syncs cooking history and favorites between two authenticated devices', as
     title: 'Shared tomato plate',
     version: 0,
   };
-  const currentRecipe = () => ({ ...baseRecipe, isFavorite });
+  const currentRecipe = () => ({ ...baseRecipe, cookedAt, isFavorite });
 
   async function handleRpc(route: Route) {
     expect(route.request().headers().authorization).toContain(session.access_token);
@@ -60,6 +61,9 @@ test('syncs cooking history and favorites between two authenticated devices', as
     if (rpc === 'set_recipe_favorite') {
       expect(body.recipe_id).toBe(recipeId);
       isFavorite = body.favorite === true;
+    } else if (rpc === 'mark_recipe_cooked') {
+      expect(body.recipe_id).toBe(recipeId);
+      cookedAt = '2026-08-08T09:00:00.000Z';
     } else if (rpc === 'get_user_recipe') {
       expect(body.recipe_id).toBe(recipeId);
     } else if (rpc !== 'list_recipe_history' && rpc !== 'list_favorite_recipes') {
@@ -67,7 +71,7 @@ test('syncs cooking history and favorites between two authenticated devices', as
       return;
     }
     const data = rpc === 'list_recipe_history'
-      ? [currentRecipe()]
+      ? (cookedAt ? [currentRecipe()] : [])
       : rpc === 'list_favorite_recipes'
         ? (isFavorite ? [currentRecipe()] : [])
         : currentRecipe();
@@ -89,11 +93,14 @@ test('syncs cooking history and favorites between two authenticated devices', as
     await expect(firstDevice.getByRole('heading', { name: 'Cooking history' })).toBeVisible();
     await expect(secondDevice.getByText('No favorites yet.')).toBeVisible();
 
-    await firstDevice.getByRole('button', { name: 'Open Shared tomato plate' }).click();
+    await firstDevice.goto(`/recipe/${recipeId}`);
+    await firstDevice.getByRole('button', { name: 'Mark as cooked' }).click();
+    await expect(firstDevice.getByText('Added to cooking history.')).toBeVisible();
     await firstDevice.getByRole('button', { name: 'Add to favorites' }).click();
     await expect(firstDevice.getByRole('button', { name: 'Remove from favorites' })).toBeVisible();
 
     await secondDevice.reload();
+    await expect(secondDevice.getByRole('heading', { name: 'Cooking history' })).toBeVisible();
     await expect(secondDevice.getByRole('heading', { name: 'Favorites' })).toBeVisible();
     await expect(secondDevice.getByRole('button', { name: 'Open Shared tomato plate' }).first()).toBeVisible();
     await secondDevice.getByRole('button', { name: 'Open Shared tomato plate' }).first().click();

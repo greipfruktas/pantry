@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 import { GeneratedRecipeSchema, type GeneratedRecipe } from '@/src/domain/recipes';
 import { supabase } from '@/src/lib/supabase';
+import { functionErrorCode, withFunctionDeadline } from '@/src/lib/function-errors';
 import type { CookDraft } from './CookScreen';
 
 const GenerationResponseSchema = z.object({
@@ -29,35 +30,26 @@ export class GenerationApiError extends Error {
   }
 }
 
-async function errorPayload(error: unknown, data: unknown): Promise<unknown> {
-  if (data) return data;
-  const context = (error as { context?: unknown } | null)?.context;
-  if (context instanceof Response) {
-    try {
-      return await context.json();
-    } catch {
-      return null;
-    }
-  }
-  return null;
-}
-
 export async function generateRecipes(draft: CookDraft): Promise<GenerationResult> {
-  const { data, error } = await supabase.functions.invoke('generate-recipes', {
-    body: {
+  let result: Awaited<ReturnType<typeof supabase.functions.invoke>>;
+  try {
+    result = await withFunctionDeadline((signal) => supabase.functions.invoke('generate-recipes', {
+      body: {
       allowOptional: draft.allowOptional,
       allergens: [],
       available: draft.ingredients.map(({ name }) => name),
       dietaryOverrideIds: draft.dietaryOverrideIds,
       requestedServings: draft.servings,
-    },
-  });
+      },
+      signal,
+    }));
+  } catch {
+    throw new GenerationApiError('PROVIDER_UNAVAILABLE');
+  }
+  const { data, error } = result;
 
   if (error) {
-    const payload = await errorPayload(error, data);
-    const code = GenerationErrorCodeSchema.safeParse(
-      (payload as { error?: { code?: unknown } } | null)?.error?.code,
-    );
+    const code = GenerationErrorCodeSchema.safeParse(await functionErrorCode(error, data));
     throw new GenerationApiError(code.success ? code.data : 'PROVIDER_UNAVAILABLE');
   }
 

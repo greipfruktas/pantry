@@ -30,8 +30,8 @@ class MemoryCleanupRepository implements ScanCleanupRepository {
     return [...this.scans];
   }
 
-  async listStorageObjects(): Promise<StoredScanObject[]> {
-    return [...this.objects];
+  async visitStorageObjects(visitor: (object: StoredScanObject) => Promise<void>): Promise<void> {
+    for (const object of [...this.objects]) await visitor(object);
   }
 
   async removeScanRecord(id: string): Promise<void> {
@@ -167,6 +167,41 @@ testCase('rejects retention configuration that can violate the 24-hour promise',
   assert.equal(response.status, 503);
   assert.equal(repositoryCreated, false);
   assert.deepEqual(await response.json(), { error: { code: 'CLEANUP_UNAVAILABLE' } });
+});
+
+testCase('returns a stable failure when cleanup cannot finish before its invocation deadline', async () => {
+  const repository = new MemoryCleanupRepository([], []);
+  repository.listScans = () => new Promise(() => undefined);
+  const response = await createDeleteExpiredScansHandler({
+    authorize: () => true,
+    cleanupTimeoutMs: 5,
+    createRepository: () => repository,
+  })(new Request('http://localhost/delete-expired-scans', { method: 'POST' }));
+
+  assert.equal(response.status, 503);
+  assert.deepEqual(await response.json(), { error: { code: 'CLEANUP_UNAVAILABLE' } });
+});
+
+testCase('continues cleanup after one object deletion fails without deleting its scan row', async () => {
+  const repository = new MemoryCleanupRepository(
+    [
+      { createdAt: '2026-08-07T08:00:00.000Z', id: 'blocked', storagePath: 'owner-a/blocked.jpg' },
+      { createdAt: '2026-08-07T08:00:00.000Z', id: 'deleted', storagePath: 'owner-b/deleted.jpg' },
+    ],
+    [
+      { createdAt: '2026-08-07T08:00:00.000Z', path: 'owner-a/blocked.jpg' },
+      { createdAt: '2026-08-07T08:00:00.000Z', path: 'owner-b/deleted.jpg' },
+    ],
+  );
+  const remove = repository.removeStorageObject.bind(repository);
+  repository.removeStorageObject = async (path) => {
+    if (path === 'owner-a/blocked.jpg') throw new Error('transient');
+    await remove(path);
+  };
+
+  await assert.rejects(() => cleanupExpiredScans(repository, CUTOFF), /CLEANUP_PARTIAL_FAILURE/);
+  assert.deepEqual(repository.removedObjects, ['owner-b/deleted.jpg']);
+  assert.deepEqual(repository.removedRecords, ['deleted']);
 });
 
 testCase('keeps an object when a current record still references an expired record path', async () => {

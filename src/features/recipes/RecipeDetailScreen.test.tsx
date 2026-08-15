@@ -63,6 +63,55 @@ function deferred<T>() {
 }
 
 describe('RecipeDetailScreen', () => {
+  it('recovers a valid local recipe draft when the remote recipe fetch is unavailable', async () => {
+    const recipe = estimatedRecipe();
+    vi.mocked(loadDraft).mockResolvedValue({
+      confirmationRevision: 0,
+      drafts: [{ amount: 2, amountText: '2', confirmed: false, included: true, unitText: 'each' }],
+      recipe: { ...recipe, title: 'Recovered eggs' },
+      recipeId: recipe.id,
+    });
+
+    render(
+      <RecipeDetailScreen
+        calculateNutrition={vi.fn()}
+        loadRecipe={vi.fn().mockRejectedValue(new Error('RECIPE_UNAVAILABLE'))}
+        ownerId="owner-1"
+        recipeId={recipe.id}
+      />,
+    );
+
+    expect(await screen.findByText('Recovered eggs')).toBeTruthy();
+    expect(screen.queryByText('Recipe unavailable')).toBeNull();
+  });
+
+  it('flushes recipe A under its own key before a route rerender installs recipe B', async () => {
+    const recipeA = estimatedRecipe();
+    const recipeB = { ...estimatedRecipe(), id: '22222222-2222-4222-8222-222222222222', title: 'Recipe B' };
+    const loadRecipe = vi.fn(async (id: string) => id === recipeA.id ? recipeA : recipeB);
+    const view = render(
+      <RecipeDetailScreen loadRecipe={loadRecipe} ownerId="owner-1" recipeId={recipeA.id} />,
+    );
+    await screen.findByText('Soft eggs');
+    fireEvent.changeText(screen.getByLabelText('Amount for egg'), '2');
+    vi.mocked(saveDraft).mockClear();
+
+    view.rerender(
+      <RecipeDetailScreen loadRecipe={loadRecipe} ownerId="owner-1" recipeId={recipeB.id} />,
+    );
+
+    await waitFor(() => expect(saveDraft).toHaveBeenCalledWith(
+      `generated-recipe:${recipeA.id}`,
+      expect.objectContaining({ recipeId: recipeA.id }),
+      'owner-1',
+    ));
+    expect(saveDraft).not.toHaveBeenCalledWith(
+      `generated-recipe:${recipeA.id}`,
+      expect.objectContaining({ recipeId: recipeB.id }),
+      'owner-1',
+    );
+  });
+
   it('restores an owner-scoped quantity draft and clears it only after a successful retry', async () => {
     const recipe = estimatedRecipe();
     vi.mocked(loadDraft).mockResolvedValue({

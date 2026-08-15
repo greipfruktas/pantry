@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { supabase } from '@/src/lib/supabase';
 import { deleteAccountData, deleteStoredScans, PrivacyApiError } from './privacy-api';
+import { takeAccountDeletionNotice } from './account-deletion-notice';
 
 const drafts = vi.hoisted(() => ({ clearAllDrafts: vi.fn() }));
 
@@ -46,6 +47,7 @@ describe('privacy API', () => {
 
     await expect(deleteAccountData('DELETE', 'owner-1')).resolves.toEqual({
       draftsCleared: true,
+      remoteConfirmed: true,
       sessionCleared: true,
     });
 
@@ -61,6 +63,21 @@ describe('privacy API', () => {
       vi.mocked(supabase.functions.invoke).mock.invocationCallOrder[0],
     );
     expect(supabase.auth.signOut).toHaveBeenCalledWith({ scope: 'local' });
+  });
+
+  it('publishes the result before sign-out can synchronously unmount the privacy screen', async () => {
+    vi.mocked(supabase.functions.invoke).mockResolvedValue({
+      data: { deletedObjects: 0, deletedRecords: 0 }, error: null,
+    });
+    let noticeDuringSignOut: string | null = null;
+    vi.mocked(supabase.auth.signOut).mockImplementation(async () => {
+      noticeDuringSignOut = takeAccountDeletionNotice();
+      return { error: null };
+    });
+
+    await deleteAccountData('DELETE', 'owner-1');
+
+    expect(noticeDuringSignOut).toBe('Account deleted.');
   });
 
   it('reads a stable deletion code from the bounded function error response', async () => {
@@ -114,9 +131,10 @@ describe('privacy API', () => {
 
     await expect(deleteAccountData('DELETE', 'owner-1')).resolves.toEqual({
       draftsCleared: false,
+      remoteConfirmed: true,
       sessionCleared: false,
     });
-    expect(supabase.auth.signOut).not.toHaveBeenCalled();
+    expect(supabase.auth.signOut).toHaveBeenCalledWith({ scope: 'local' });
   });
 
   it('settles with an observable warning result when local draft cleanup stalls', async () => {
@@ -130,8 +148,8 @@ describe('privacy API', () => {
     const deletion = deleteAccountData('DELETE', 'owner-1');
     await vi.advanceTimersByTimeAsync(2_000);
 
-    await expect(deletion).resolves.toEqual({ draftsCleared: false, sessionCleared: false });
-    expect(supabase.auth.signOut).not.toHaveBeenCalled();
+    await expect(deletion).resolves.toEqual({ draftsCleared: false, remoteConfirmed: true, sessionCleared: true });
+    expect(supabase.auth.signOut).toHaveBeenCalledWith({ scope: 'local' });
   });
 
   it('settles with an observable warning result when local sign-out stalls', async () => {
@@ -145,7 +163,7 @@ describe('privacy API', () => {
     const deletion = deleteAccountData('DELETE', 'owner-1');
     await vi.advanceTimersByTimeAsync(2_000);
 
-    await expect(deletion).resolves.toEqual({ draftsCleared: true, sessionCleared: false });
+    await expect(deletion).resolves.toEqual({ draftsCleared: true, remoteConfirmed: true, sessionCleared: false });
   });
 
   it('does not read an oversized declared function error response', async () => {
@@ -181,6 +199,22 @@ describe('privacy API', () => {
 
     await rejected;
     expect(invocationSignal?.aborted).toBe(true);
+  });
+
+  it('retires local data after an ambiguous account-deletion timeout', async () => {
+    vi.useFakeTimers();
+    vi.mocked(supabase.functions.invoke).mockReturnValueOnce(new Promise(() => undefined));
+
+    const deletion = deleteAccountData('DELETE', 'owner-1');
+    await vi.advanceTimersByTimeAsync(30_000);
+
+    await expect(deletion).resolves.toEqual({
+      draftsCleared: true,
+      remoteConfirmed: false,
+      sessionCleared: true,
+    });
+    expect(drafts.clearAllDrafts).toHaveBeenCalledWith('owner-1', { preventFutureWrites: true });
+    expect(supabase.auth.signOut).toHaveBeenCalledWith({ scope: 'local' });
   });
 
   it('cancels a stalled function error stream at the parsing deadline', async () => {

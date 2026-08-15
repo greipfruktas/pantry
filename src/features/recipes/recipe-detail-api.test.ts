@@ -55,8 +55,21 @@ describe('recipe detail API', () => {
     supabaseDouble.invoke.mockResolvedValue({ data: result, error: null });
 
     await expect(calculateRecipeNutrition(ingredients, 2)).resolves.toEqual(result);
-    expect(supabaseDouble.invoke).toHaveBeenCalledWith('calculate-nutrition', {
+    expect(supabaseDouble.invoke).toHaveBeenCalledWith('calculate-nutrition', expect.objectContaining({
       body: { ingredients, servings: 2 },
+      signal: expect.any(AbortSignal),
+    }));
+  });
+
+  it('preserves a structured nutrition rate-limit code', async () => {
+    supabaseDouble.invoke.mockResolvedValue({
+      data: null,
+      error: Object.assign(new Error('function failed'), {
+        context: new Response(JSON.stringify({ error: { code: 'RATE_LIMITED' } }), { status: 429 }),
+      }),
     });
+
+    await expect(calculateRecipeNutrition([{ amount: 1, name: 'egg' }], 1))
+      .rejects.toThrow('RATE_LIMITED');
   });
 });

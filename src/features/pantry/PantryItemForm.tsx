@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { StyleSheet, TextInput, View } from 'react-native';
 
 import { clearDraft, loadDraft, saveDraft, scheduleDraftSave } from '@/src/lib/persisted-drafts';
+import { useDraftUnmountFlush } from '@/src/lib/use-draft-unmount-flush';
 import { tokens } from '@/src/theme/tokens';
 import { AppButton } from '@/src/ui/Button';
 import { ErrorState } from '@/src/ui/ErrorState';
@@ -51,6 +52,7 @@ export function PantryItemForm({
     quantity: initialValue?.quantity?.toString() ?? '',
     unit: initialValue?.unit ?? '',
   });
+  useDraftUnmountFlush(draftName, ownerId, draftRevision, latestDraft);
 
   useEffect(() => {
     const nextDraft = {

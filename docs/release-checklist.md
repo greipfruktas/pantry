@@ -13,7 +13,7 @@ npm test
 npm run typecheck
 npx supabase db reset
 npx supabase test db
-deno test --allow-env supabase/functions
+npm run test:edge
 npx playwright test
 npm run e2e:native-photo -- --check
 npm run e2e:native-photo
@@ -104,8 +104,9 @@ toolchain are release-gate prerequisites.
 - [ ] Cancel account deletion and verify focus returns to the trigger. Confirm anything except exact
   `DELETE` is rejected. During deletion, attempt an upload from a second current session and verify
   it is rejected. In a disposable account, obtain a signed upload token before starting deletion,
-  complete deletion, then verify redeeming that token is rejected and creates neither object
-  metadata nor a stored blob. Verify auth plus all owned product data and nested Storage objects are
+  complete deletion, then verify finalizing that token is rejected and creates no object metadata.
+  For resumable uploads, verify any incomplete multipart bytes expire within the configured Storage
+  window and cannot finalize after the tombstone. Verify auth plus all owned product data and nested Storage objects are
   gone, and confirm a stale JWT cannot upload afterward.
 
 ## Deployment configuration

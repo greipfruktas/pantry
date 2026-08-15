@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   AccessibilityInfo,
   findNodeHandle,
@@ -11,6 +11,7 @@ import {
 import type { IngredientInput } from '@/src/domain/ingredients';
 import type { UserRecipe } from '@/src/domain/recipes';
 import { clearDraft, loadDraft, saveDraft, scheduleDraftSave } from '@/src/lib/persisted-drafts';
+import { useDraftUnmountFlush } from '@/src/lib/use-draft-unmount-flush';
 import { NutritionPanel } from './NutritionPanel';
 import { tokens } from '@/src/theme/tokens';
 import { AppButton } from '@/src/ui/Button';
@@ -132,6 +133,28 @@ export function RecipeEditor({
   const savingRef = useRef(false);
   const conflictButtonRef = useRef<View>(null);
   const draftName = `recipe:${recipe.id}`;
+  const latestDraft = useRef<RecipeEditDraft>({
+    baseVersion: recipe.version,
+    ingredients: ingredientDrafts(recipe.ingredients),
+    notes: recipe.notes ?? '',
+    recipeId: recipe.id,
+    servings: String(recipe.servings),
+    steps: recipe.steps,
+    title: recipe.title,
+  });
+  useDraftUnmountFlush(draftName, ownerId, draftRevisionRef, latestDraft);
+
+  useLayoutEffect(() => {
+    latestDraft.current = {
+      baseVersion: persisted.version,
+      ingredients,
+      notes,
+      recipeId: recipe.id,
+      servings,
+      steps,
+      title,
+    };
+  }, [ingredients, notes, persisted.version, recipe.id, servings, steps, title]);
 
   function markDraftChanged() {
     draftRevisionRef.current += 1;

@@ -2,7 +2,6 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
 
 import { authenticateRequest } from '../_shared/auth.ts';
-import { listStorageObjectsRecursively } from '../_shared/list-storage.ts';
 import { readBoundedBody } from '../_shared/read-body.ts';
 
 const MAX_REQUEST_BYTES = 1_024;
@@ -92,6 +91,7 @@ interface ScanRow {
   id: string;
   storage_path: string;
 }
+interface StorageObjectRow { name: string }
 
 export interface OwnedScanDeletionStore {
   listOwnedObjects(userId: string): Promise<string[]>;
@@ -124,30 +124,37 @@ export class SupabaseAccountDataRepository implements AccountDataRepository {
 
   async listOwnedScans(userId: string): Promise<ScanRow[]> {
     const rows: ScanRow[] = [];
-    for (let offset = 0; ; offset += PAGE_SIZE) {
+    let cursor = '00000000-0000-0000-0000-000000000000';
+    for (;;) {
       const { data, error } = await this.client.from('photo_scans')
         .select('id, storage_path')
         .eq('user_id', userId)
+        .gt('id', cursor)
         .order('id', { ascending: true })
-        .range(offset, offset + PAGE_SIZE - 1);
+        .limit(PAGE_SIZE);
       if (error) throw new Error('SCAN_LIST_FAILED');
       const page = (data ?? []) as ScanRow[];
       rows.push(...page);
       if (page.length < PAGE_SIZE) return rows;
+      cursor = page[page.length - 1].id;
     }
   }
 
   async listOwnedObjects(userId: string): Promise<string[]> {
-    const bucket = this.client.storage.from('food-scans');
-    const objects = await listStorageObjectsRecursively(async (prefix, offset, limit) => {
-      const { data, error } = await bucket.list(prefix, {
-        limit,
-        offset,
-        sortBy: { column: 'name', order: 'asc' },
+    const objects: string[] = [];
+    let cursor = '';
+    for (;;) {
+      const { data, error } = await this.client.rpc('list_food_scan_objects_page', {
+        after_name: cursor,
+        owner_prefix: userId,
+        page_size: PAGE_SIZE,
       });
-      return { data: data ?? [], error };
-    }, userId, PAGE_SIZE);
-    return objects.map((object) => object.path);
+      if (error) throw new Error('STORAGE_LIST_FAILED');
+      const page = (data ?? []) as StorageObjectRow[];
+      objects.push(...page.map((row) => row.name));
+      if (page.length < PAGE_SIZE) return objects;
+      cursor = page[page.length - 1].name;
+    }
   }
 
   async beginAccountDeletion(userId: string): Promise<void> {
@@ -176,7 +183,10 @@ export class SupabaseAccountDataRepository implements AccountDataRepository {
 
   async deleteAccount(userId: string): Promise<void> {
     const { error } = await this.client.auth.admin.deleteUser(userId, false);
-    if (error) throw new Error('ACCOUNT_DELETE_FAILED');
+    const missing = error as { code?: unknown; status?: unknown } | null;
+    if (error && missing?.code !== 'user_not_found' && missing?.status !== 404) {
+      throw new Error('ACCOUNT_DELETE_FAILED');
+    }
   }
 }
 

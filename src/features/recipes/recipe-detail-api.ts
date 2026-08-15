@@ -4,6 +4,7 @@ import type { IngredientInput } from '@/src/domain/ingredients';
 import { NutritionResultSchema, type NutritionResult } from '@/src/domain/nutrition';
 import { GeneratedRecipeSchema, type GeneratedRecipe } from '@/src/domain/recipes';
 import { supabase } from '@/src/lib/supabase';
+import { functionErrorCode, withFunctionDeadline } from '@/src/lib/function-errors';
 
 const GeneratedRecipeRowSchema = z.object({
   id: z.string().uuid(),
@@ -39,10 +40,14 @@ export async function calculateRecipeNutrition(
   ingredients: IngredientInput[],
   servings: number,
 ): Promise<NutritionResult> {
-  const { data, error } = await supabase.functions.invoke('calculate-nutrition', {
-    body: { ingredients, servings },
-  });
-  if (error) throw new Error('NUTRITION_UNAVAILABLE');
+  let result: Awaited<ReturnType<typeof supabase.functions.invoke>>;
+  try {
+    result = await withFunctionDeadline((signal) => supabase.functions.invoke('calculate-nutrition', {
+      body: { ingredients, servings }, signal,
+    }));
+  } catch { throw new Error('NUTRITION_UNAVAILABLE'); }
+  const { data, error } = result;
+  if (error) throw new Error(await functionErrorCode(error, data) ?? 'NUTRITION_UNAVAILABLE');
 
   const parsed = NutritionResultSchema.safeParse(data);
   if (!parsed.success) throw new Error('NUTRITION_UNAVAILABLE');

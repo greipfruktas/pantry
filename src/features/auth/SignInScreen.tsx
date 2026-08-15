@@ -3,6 +3,7 @@ import * as Linking from 'expo-linking';
 import { Platform, StyleSheet, TextInput } from 'react-native';
 
 import { supabase } from '@/src/lib/supabase';
+import { takeAccountDeletionNotice } from '@/src/features/profile/account-deletion-notice';
 import { tokens } from '@/src/theme/tokens';
 import { AppButton } from '@/src/ui/Button';
 import { ErrorState } from '@/src/ui/ErrorState';
@@ -26,7 +27,7 @@ export function SignInScreen({ onShowSignUp }: SignInScreenProps) {
   const [localError, setLocalError] = useState<string | null>(null);
   const [serverError, setServerError] = useState<unknown>(null);
   const [retryAction, setRetryAction] = useState<'reset' | 'sign-in' | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(() => takeAccountDeletionNotice());
 
   async function signIn() {
     setSubmitting(true);

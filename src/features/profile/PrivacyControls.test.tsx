@@ -33,7 +33,7 @@ describe('PrivacyControls', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(deleteStoredScans).mockResolvedValue({ deletedObjects: 2, deletedRecords: 1 });
-    vi.mocked(deleteAccountData).mockResolvedValue({ draftsCleared: true, sessionCleared: true });
+    vi.mocked(deleteAccountData).mockResolvedValue({ draftsCleared: true, remoteConfirmed: true, sessionCleared: true });
   });
 
   it('explains photo permission and explicitly confirms stored-photo deletion', async () => {
@@ -67,7 +67,7 @@ describe('PrivacyControls', () => {
   });
 
   it('reports confirmed server deletion separately from failed local cleanup', async () => {
-    vi.mocked(deleteAccountData).mockResolvedValue({ draftsCleared: false, sessionCleared: false });
+    vi.mocked(deleteAccountData).mockResolvedValue({ draftsCleared: false, remoteConfirmed: true, sessionCleared: false });
     render(<PrivacyControls ownerId="owner-1" />);
 
     fireEvent.press(screen.getByLabelText('Delete account'));

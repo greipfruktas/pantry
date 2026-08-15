@@ -3,6 +3,7 @@ import type { Session, User } from '@supabase/supabase-js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { supabase } from '@/src/lib/supabase';
+import { publishAccountDeletionNotice } from '@/src/features/profile/account-deletion-notice';
 import { passwordRecoveryRedirect, SignInScreen } from './SignInScreen';
 
 vi.mock('@/src/lib/supabase', () => ({
@@ -76,6 +77,13 @@ describe('SignInScreen', () => {
     render(<SignInScreen onShowSignUp={vi.fn()} />);
 
     expect(screen.getByRole('header', { name: 'Welcome back' })).toBeTruthy();
+  });
+
+  it('shows an account-deletion outcome carried across the signed-out auth boundary', () => {
+    publishAccountDeletionNotice('Account deleted. Clear local storage before sharing this device.');
+    render(<SignInScreen onShowSignUp={vi.fn()} />);
+
+    expect(screen.getByText('Account deleted. Clear local storage before sharing this device.')).toBeTruthy();
   });
 
   it('submits the entered email and password to Supabase', async () => {

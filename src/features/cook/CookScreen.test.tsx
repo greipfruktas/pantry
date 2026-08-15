@@ -230,4 +230,39 @@ describe('CookScreen', () => {
       'user-1',
     ));
   });
+
+  it('does not overwrite a newer persisted draft when retrying an older failed request', async () => {
+    const generate = vi.fn()
+      .mockRejectedValueOnce(new Error('PROVIDER_UNAVAILABLE'))
+      .mockResolvedValueOnce({ recipes: [], requestId: 'request-2' });
+    render(<CookScreen generate={generate} />);
+    await waitFor(() => expect(drafts.loadDraft).toHaveBeenCalled());
+    fireEvent.changeText(screen.getByLabelText('Add ingredient'), 'Egg');
+    fireEvent.press(screen.getByLabelText('Add Egg'));
+    fireEvent.press(screen.getByLabelText('Find recipes'));
+    expect(await screen.findByText('Something went wrong')).toBeTruthy();
+    fireEvent.changeText(screen.getByLabelText('Add ingredient'), 'Basil');
+    fireEvent.press(screen.getByLabelText('Add Basil'));
+    drafts.saveDraft.mockClear();
+
+    fireEvent.press(screen.getByLabelText('Try again'));
+    await waitFor(() => expect(generate).toHaveBeenCalledTimes(2));
+
+    expect(drafts.saveDraft).not.toHaveBeenCalledWith(
+      'cook',
+      expect.objectContaining({ ingredients: [{ name: 'Egg' }] }),
+      'user-1',
+    );
+  });
+
+  it('flushes an edited draft when unmounted before the debounce fires', async () => {
+    const view = render(<CookScreen />);
+    await waitFor(() => expect(drafts.loadDraft).toHaveBeenCalled());
+    fireEvent.changeText(screen.getByLabelText('Servings'), '3');
+    view.unmount();
+
+    await waitFor(() => expect(drafts.saveDraft).toHaveBeenCalledWith(
+      'cook', expect.objectContaining({ servings: 3 }), 'user-1',
+    ));
+  });
 });

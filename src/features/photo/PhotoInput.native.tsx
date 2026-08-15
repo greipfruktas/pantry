@@ -1,7 +1,7 @@
 import { manipulateAsync, SaveFormat } from 'expo-image-manipulator';
 import * as ImagePicker from 'expo-image-picker';
 import { useEffect, useRef, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { AccessibilityInfo, findNodeHandle, StyleSheet, View } from 'react-native';
 
 import type { IngredientInput } from '@/src/domain/ingredients';
 import { tokens } from '@/src/theme/tokens';
@@ -31,6 +31,7 @@ export function PhotoInput({ onConfirmed, stageTimeoutMs }: PhotoInputProps) {
   const [error, setError] = useState<string | null>(null);
   const [working, setWorking] = useState(false);
   const activeAttempt = useRef<PhotoAttempt | null>(null);
+  const takePhotoButton = useRef<View>(null);
   const mounted = useRef(true);
   const nextAttemptId = useRef(0);
   const timeoutMs = photoStageTimeout(stageTimeoutMs);
@@ -48,6 +49,13 @@ export function PhotoInput({ onConfirmed, stageTimeoutMs }: PhotoInputProps) {
     return mounted.current &&
       !attempt.controller.signal.aborted &&
       activeAttempt.current?.id === attempt.id;
+  }
+
+  function restoreTakePhotoFocus() {
+    setTimeout(() => {
+      const handle = findNodeHandle(takePhotoButton.current);
+      if (handle !== null) AccessibilityInfo.setAccessibilityFocus(handle);
+    }, 0);
   }
 
   function cancelPhotoAttempt() {
@@ -78,6 +86,7 @@ export function PhotoInput({ onConfirmed, stageTimeoutMs }: PhotoInputProps) {
       if (!isCurrent(attempt)) return;
       if (!permission.granted) {
         setError('Camera access is off. You can still type ingredients above.');
+        restoreTakePhotoFocus();
         return;
       }
 
@@ -92,7 +101,10 @@ export function PhotoInput({ onConfirmed, stageTimeoutMs }: PhotoInputProps) {
         timeoutMs,
       );
       if (!isCurrent(attempt)) return;
-      if (result.canceled) return;
+      if (result.canceled) {
+        restoreTakePhotoFocus();
+        return;
+      }
 
       const asset = result.assets[0];
       if (!asset?.uri || !Number.isFinite(asset.width) || asset.width <= 0) {
@@ -121,6 +133,7 @@ export function PhotoInput({ onConfirmed, stageTimeoutMs }: PhotoInputProps) {
     } catch {
       if (isCurrent(attempt)) {
         setError('Photo recognition is unavailable right now. You can still type ingredients above.');
+        restoreTakePhotoFocus();
       }
     } finally {
       if (activeAttempt.current?.id === attempt.id) {
@@ -134,7 +147,10 @@ export function PhotoInput({ onConfirmed, stageTimeoutMs }: PhotoInputProps) {
     return (
       <PhotoConfirmationScreen
         candidates={candidates}
-        onCancel={() => setCandidates(null)}
+        onCancel={() => {
+          setCandidates(null);
+          restoreTakePhotoFocus();
+        }}
         onConfirm={(items) => {
           onConfirmed(items);
           setCandidates(null);
@@ -149,6 +165,7 @@ export function PhotoInput({ onConfirmed, stageTimeoutMs }: PhotoInputProps) {
         accessibilityLabel="Take a photo"
         loading={working}
         onPress={() => void takePhoto()}
+        ref={takePhotoButton}
       >
         Take a photo
       </AppButton>

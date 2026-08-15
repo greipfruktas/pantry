@@ -78,9 +78,10 @@ describe('recipe repository', () => {
     vi.mocked(supabase.rpc).mockResolvedValue({ data: updated, error: null } as never);
 
     await expect(recalculateUserRecipeNutrition(updated.id, 4)).resolves.toEqual(updated);
-    expect(supabase.functions.invoke).toHaveBeenCalledWith('calculate-nutrition', {
+    expect(supabase.functions.invoke).toHaveBeenCalledWith('calculate-nutrition', expect.objectContaining({
       body: { recipeId: updated.id, version: 4 },
-    });
+      signal: expect.any(AbortSignal),
+    }));
     expect(supabase.rpc).toHaveBeenCalledWith('get_user_recipe', { recipe_id: updated.id });
   });
 

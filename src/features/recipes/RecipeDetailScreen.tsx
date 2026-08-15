@@ -6,6 +6,7 @@ import type { NutritionResult } from '@/src/domain/nutrition';
 import { scaleDecimal } from '@/src/domain/nutrition';
 import { GeneratedRecipeSchema, scaleRecipe, type GeneratedRecipe } from '@/src/domain/recipes';
 import { clearDraft, loadDraft, saveDraft, scheduleDraftSave } from '@/src/lib/persisted-drafts';
+import { useDraftUnmountFlush } from '@/src/lib/use-draft-unmount-flush';
 import { tokens } from '@/src/theme/tokens';
 import { AppButton } from '@/src/ui/Button';
 import { ErrorState } from '@/src/ui/ErrorState';
@@ -173,6 +174,7 @@ export function RecipeDetailScreen({
   const latestCalculation = useRef(0);
   const latestDraft = useRef<PersistedGeneratedRecipeDraft | null>(null);
   const draftName = `generated-recipe:${recipeId}`;
+  useDraftUnmountFlush(draftName, ownerId, draftRevision, latestDraft);
 
   useEffect(() => {
     let active = true;
@@ -184,17 +186,20 @@ export function RecipeDetailScreen({
     setDrafts([]);
     setConfirmationRevision(0);
     draftRevision.current = 0;
-    void Promise.all([
+    void Promise.allSettled([
       loadRecipe(recipeId),
       ownerId ? loadDraft<unknown>(draftName, ownerId).catch(() => null) : Promise.resolve(null),
-    ]).then(([loaded, stored]) => {
+    ]).then(([remoteResult, draftResult]) => {
       if (!active) return;
+      const stored = draftResult.status === 'fulfilled' ? draftResult.value : null;
       if (isPersistedGeneratedRecipeDraft(stored, recipeId)) {
         latestDraft.current = stored;
         setRecipe(stored.recipe);
         setDrafts(stored.drafts);
         setConfirmationRevision(stored.confirmationRevision);
       } else {
+        if (remoteResult.status === 'rejected') throw remoteResult.reason;
+        const loaded = remoteResult.value;
         const initialRecipe = { ...loaded, nutrition: asEstimate(loaded.nutrition) };
         latestDraft.current = {
           confirmationRevision: 0,

@@ -15,7 +15,7 @@ import { SignUpScreen } from '@/src/features/auth/SignUpScreen';
 import { queryClient } from '@/src/lib/query-client';
 import { tokens } from '@/src/theme/tokens';
 
-function AuthenticatedApp() {
+export function AuthenticatedApp() {
   const {
     completePasswordRecovery,
     cancelPasswordRecovery,
@@ -60,6 +60,7 @@ function AuthenticatedApp() {
 
   return (
     <Stack
+      key={session.user.id}
       screenOptions={{
         contentStyle: { backgroundColor: tokens.colors.background },
         headerShown: false,
