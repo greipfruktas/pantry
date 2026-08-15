@@ -124,7 +124,11 @@ function removeNullIngredientFields(value: unknown): unknown {
         ...generatedRecipe,
         ingredients: generatedRecipe.ingredients.map((ingredient) => {
           if (!ingredient || typeof ingredient !== 'object' || Array.isArray(ingredient)) return ingredient;
-          return Object.fromEntries(Object.entries(ingredient).filter(([, field]) => field !== null));
+          const normalizedIngredient = { ...ingredient } as Record<string, unknown>;
+          for (const field of ['amount', 'unit', 'classification']) {
+            if (normalizedIngredient[field] === null) delete normalizedIngredient[field];
+          }
+          return normalizedIngredient;
         }),
       };
     }),

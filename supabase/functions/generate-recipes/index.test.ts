@@ -202,6 +202,38 @@ testCase('recipe provider sends Groq strict structured output and extracts assis
   assert.equal(format.json_schema.schema.properties.recipes.maxItems, 3);
 });
 
+testCase('recipe provider omits approved null ingredient fields but preserves unexpected null fields for validation', async () => {
+  const output = {
+    recipes: Array.from({ length: 3 }, (_, index) => ({
+      ...recipeFixture({ id: `null-field-${index}` }),
+      ingredients: [{
+        name: 'egg',
+        amount: null,
+        unit: null,
+        classification: null,
+        unexpected: null,
+      }],
+    })),
+  };
+  const fetcher = (async () => Response.json({
+    choices: [{ message: { content: JSON.stringify(output), role: 'assistant' } }],
+  })) as typeof fetch;
+  const provider = new RecipeAiProvider(providerOptions(fetcher));
+
+  const parsed = await provider.generate({
+    ...requestFixture(),
+    candidateCount: 3,
+    dietaryPreferenceIds: [],
+  }) as { recipes: Array<{ ingredients: unknown[] }> };
+  assert.deepEqual(parsed.recipes[0].ingredients[0], { name: 'egg', unexpected: null });
+
+  const response = await invokeGenerate({}, provider);
+
+  assert.equal(response.status, 422);
+  assert.equal(await errorCode(response), 'UNSAFE_RECIPE');
+  assert.equal(await generatedRecipeCount(), 0);
+});
+
 testCase('retries malformed JSON from a successful provider response twice before returning unsafe', async () => {
   let calls = 0;
   const provider = new RecipeAiProvider(providerOptions((async () => {
