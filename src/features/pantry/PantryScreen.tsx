@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { tokens } from '@/src/theme/tokens';
@@ -18,6 +18,11 @@ export function PantryScreen() {
   const { user } = useAuth();
   const { create, error, items, loading, remove, saving, update } = usePantry();
   const [editing, setEditing] = useState<PantryItem | null>(null);
+  const initialValue = useMemo(() => editing ? {
+    name: editing.name,
+    quantity: editing.quantity,
+    unit: editing.unit,
+  } : undefined, [editing?.id, editing?.name, editing?.quantity, editing?.unit]);
 
   return (
     <Screen>
@@ -25,11 +30,7 @@ export function PantryScreen() {
       <AppText color="muted">Keep ingredients synced and ready for your next recipe.</AppText>
       <PantryItemForm
         draftName={`pantry:${editing?.id ?? 'new'}`}
-        initialValue={editing ? {
-          name: editing.name,
-          quantity: editing.quantity,
-          unit: editing.unit,
-        } : undefined}
+        initialValue={initialValue}
         key={editing?.id ?? 'new'}
         onCancel={editing ? () => setEditing(null) : undefined}
         onSubmit={async (input) => {

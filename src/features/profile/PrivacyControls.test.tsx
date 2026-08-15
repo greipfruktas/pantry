@@ -4,6 +4,15 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { PrivacyControls } from './PrivacyControls';
 import { deleteAccountData, deleteStoredScans } from './privacy-api';
 
+function hasAccessibleAncestor(node: ReturnType<typeof screen.getByText>): boolean {
+  let parent = node.parent;
+  while (parent) {
+    if (parent.props.accessible === true) return true;
+    parent = parent.parent;
+  }
+  return false;
+}
+
 vi.mock('./privacy-api', () => ({
   deleteAccountData: vi.fn(),
   deleteStoredScans: vi.fn(),
@@ -24,7 +33,7 @@ describe('PrivacyControls', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(deleteStoredScans).mockResolvedValue({ deletedObjects: 2, deletedRecords: 1 });
-    vi.mocked(deleteAccountData).mockResolvedValue(undefined);
+    vi.mocked(deleteAccountData).mockResolvedValue({ draftsCleared: true, sessionCleared: true });
   });
 
   it('explains photo permission and explicitly confirms stored-photo deletion', async () => {
@@ -34,7 +43,9 @@ describe('PrivacyControls', () => {
       'Camera access is requested only after you choose Take a photo. Uploaded food photos are private and retained for at most 24 hours.',
     )).toBeTruthy();
     fireEvent.press(screen.getByLabelText('Delete stored photos'));
-    expect(screen.getByText('This permanently deletes your uploaded food photos and scan records.')).toBeTruthy();
+    const explanation = screen.getByText('This permanently deletes your uploaded food photos and scan records.');
+    expect(explanation).toBeTruthy();
+    expect(hasAccessibleAncestor(explanation)).toBe(false);
     fireEvent.press(screen.getByLabelText('Confirm delete stored photos'));
 
     await waitFor(() => expect(deleteStoredScans).toHaveBeenCalledTimes(1));
@@ -45,11 +56,28 @@ describe('PrivacyControls', () => {
     render(<PrivacyControls ownerId="owner-1" />);
 
     fireEvent.press(screen.getByLabelText('Delete account'));
+    expect(hasAccessibleAncestor(screen.getByText('Type DELETE to confirm. This cannot be undone.')))
+      .toBe(false);
     expect(screen.getByLabelText('Permanently delete account').props.disabled).toBe(true);
     fireEvent.changeText(screen.getByLabelText('Type DELETE to confirm'), 'DELETE');
     expect(screen.getByLabelText('Permanently delete account').props.disabled).toBe(false);
     fireEvent.press(screen.getByLabelText('Permanently delete account'));
 
     await waitFor(() => expect(deleteAccountData).toHaveBeenCalledWith('DELETE', 'owner-1'));
+  });
+
+  it('reports confirmed server deletion separately from failed local cleanup', async () => {
+    vi.mocked(deleteAccountData).mockResolvedValue({ draftsCleared: false, sessionCleared: false });
+    render(<PrivacyControls ownerId="owner-1" />);
+
+    fireEvent.press(screen.getByLabelText('Delete account'));
+    fireEvent.changeText(screen.getByLabelText('Type DELETE to confirm'), 'DELETE');
+    fireEvent.press(screen.getByLabelText('Permanently delete account'));
+
+    expect(await screen.findByText(
+      'Account deleted. Clear this app’s local storage before another person uses this device.',
+    )).toBeTruthy();
+    expect(screen.queryByLabelText('Permanently delete account')).toBeNull();
+    expect(screen.queryByText('We couldn’t delete that data')).toBeNull();
   });
 });

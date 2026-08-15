@@ -7,7 +7,7 @@ import type { GeneratedRecipe } from '@/src/domain/recipes';
 import { useAuth } from '@/src/features/auth/AuthProvider';
 import { usePantry } from '@/src/features/pantry/use-pantry';
 import { PhotoInput } from '@/src/features/photo/PhotoInput';
-import { clearDraft, loadDraft, saveDraft } from '@/src/lib/persisted-drafts';
+import { clearDraft, loadDraft, saveDraft, scheduleDraftSave } from '@/src/lib/persisted-drafts';
 import { tokens } from '@/src/theme/tokens';
 import { AppButton } from '@/src/ui/Button';
 import { ErrorState } from '@/src/ui/ErrorState';
@@ -99,9 +99,9 @@ export function CookScreen({ generate = defaultGenerate, onSubmit }: CookScreenP
 
   useEffect(() => {
     if (!draftReady || !user || draftRevision.current === 0) return;
-    const timeout = setTimeout(() => {
+    const timeout = scheduleDraftSave(draftRevision, () => {
       void saveDraft('cook', currentDraft(), user.id).catch(() => undefined);
-    }, 150);
+    });
     return () => clearTimeout(timeout);
   }, [allowOptional, draftReady, ingredients, servings, user?.id]);
 

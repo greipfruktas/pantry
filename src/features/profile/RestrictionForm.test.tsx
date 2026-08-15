@@ -11,7 +11,10 @@ const drafts = vi.hoisted(() => ({
   saveDraft: vi.fn(),
 }));
 
-vi.mock('@/src/lib/persisted-drafts', () => drafts);
+vi.mock('@/src/lib/persisted-drafts', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/src/lib/persisted-drafts')>(),
+  ...drafts,
+}));
 
 vi.mock('react-native', async (importOriginal) => {
   const reactNative = await importOriginal<typeof import('react-native')>();
@@ -23,6 +26,14 @@ vi.mock('react-native', async (importOriginal) => {
     TextInput: 'TextInput',
   };
 });
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((complete) => {
+    resolve = complete;
+  });
+  return { promise, resolve };
+}
 
 function channel(value: string) {
   const component = Number.parseInt(value, 16) / 255;
@@ -47,6 +58,39 @@ beforeEach(() => {
   drafts.clearDraft.mockResolvedValue(undefined);
   drafts.loadDraft.mockResolvedValue(null);
   drafts.saveDraft.mockResolvedValue(undefined);
+});
+
+it('keeps restriction submission inactive until the owner draft finishes loading', async () => {
+  const loadingDraft = deferred<unknown>();
+  drafts.loadDraft.mockReturnValue(loadingDraft.promise);
+  const onSave = vi.fn().mockResolvedValue(undefined);
+  render(
+    <RestrictionForm
+      draftName="profile-restrictions"
+      initialValue={{ allergens: [], dietaryPreferences: [] }}
+      onSave={onSave}
+      ownerId="user-1"
+      saving={false}
+    />,
+  );
+
+  const saveButton = screen.getByLabelText('Save restrictions');
+  expect(saveButton.props.accessibilityState.disabled).toBe(true);
+  fireEvent.press(saveButton);
+  expect(onSave).not.toHaveBeenCalled();
+  expect(drafts.clearDraft).not.toHaveBeenCalled();
+
+  await act(async () => loadingDraft.resolve({
+    allergens: ['peanut'],
+    dietaryPreferences: ['vegan'],
+  }));
+  await waitFor(() => expect(screen.getByLabelText('Save restrictions').props.accessibilityState.disabled).toBe(false));
+  fireEvent.press(screen.getByLabelText('Save restrictions'));
+
+  await waitFor(() => expect(onSave).toHaveBeenCalledWith({
+    allergens: ['peanut'],
+    dietaryPreferences: ['vegan'],
+  }));
 });
 
 it('uses a contrast-safe focus indicator on light profile controls', () => {
@@ -155,4 +199,41 @@ it('keeps restriction edits made while an earlier save is pending', async () => 
     expect.objectContaining({ dietaryPreferences: ['vegan'] }),
     'user-1',
   ));
+});
+
+it('persists newer restrictions when a successful save immediately unmounts the form', async () => {
+  const pendingSave = deferred<void>();
+  const onSave = vi.fn(() => pendingSave.promise);
+  const view = render(
+    <RestrictionForm
+      draftName="profile-restrictions"
+      initialValue={{ allergens: [], dietaryPreferences: [] }}
+      onSave={onSave}
+      ownerId="user-1"
+      saving={false}
+    />,
+  );
+
+  await waitFor(() => expect(drafts.loadDraft).toHaveBeenCalled());
+  fireEvent.press(screen.getByLabelText('Peanut allergy'));
+  fireEvent.press(screen.getByLabelText('Save restrictions'));
+  await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+  fireEvent.press(screen.getByLabelText('Vegan dietary preference'));
+
+  await act(async () => {
+    pendingSave.resolve();
+    view.unmount();
+    await pendingSave.promise;
+  });
+
+  await waitFor(() => expect(drafts.saveDraft).toHaveBeenLastCalledWith(
+    'profile-restrictions',
+    {
+      allergens: ['peanut'],
+      customAllergy: '',
+      dietaryPreferences: ['vegan'],
+    },
+    'user-1',
+  ));
+  expect(drafts.clearDraft).not.toHaveBeenCalled();
 });

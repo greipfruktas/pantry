@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react-native';
+import { fireEvent, render, screen, within } from '@testing-library/react-native';
 import { describe, expect, it, vi } from 'vitest';
 
 import { ErrorState } from './ErrorState';
@@ -18,7 +18,9 @@ describe('ErrorState', () => {
     const onRetry = vi.fn();
     render(<ErrorState error={Object.assign(new Error('raw secret'), { code: 'RATE_LIMITED' })} onRetry={onRetry} />);
 
-    expect(screen.getByRole('alert')).toBeTruthy();
+    const alert = screen.getByRole('alert');
+    expect(alert).toBeTruthy();
+    expect(within(alert).queryByLabelText('Try again')).toBeNull();
     expect(screen.getByText('Too many requests')).toBeTruthy();
     expect(screen.queryByText('raw secret')).toBeNull();
     fireEvent.press(screen.getByLabelText('Try again'));

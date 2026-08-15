@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Switch, TextInput, View } from 'react-native';
 
 import { normalizeIngredientName } from '@/src/domain/ingredients';
-import { clearDraft, loadDraft, saveDraft } from '@/src/lib/persisted-drafts';
+import { clearDraft, loadDraft, saveDraft, scheduleDraftSave } from '@/src/lib/persisted-drafts';
 import { tokens } from '@/src/theme/tokens';
 import { AppButton } from '@/src/ui/Button';
 import { ErrorState } from '@/src/ui/ErrorState';
@@ -58,6 +58,11 @@ export function RestrictionForm({
   const [submitError, setSubmitError] = useState<unknown>(null);
   const [draftReady, setDraftReady] = useState(!draftName || !ownerId);
   const draftRevision = useRef(0);
+  const latestDraft = useRef<RestrictionDraft>({
+    allergens: [...initialValue.allergens],
+    customAllergy: '',
+    dietaryPreferences: [...initialValue.dietaryPreferences],
+  });
 
   useEffect(() => {
     let active = true;
@@ -69,6 +74,11 @@ export function RestrictionForm({
     draftRevision.current = 0;
     void loadDraft<unknown>(draftName, ownerId).then((stored) => {
       if (!active || draftRevision.current !== 0 || !isRestrictionDraft(stored)) return;
+      latestDraft.current = {
+        allergens: [...stored.allergens],
+        customAllergy: stored.customAllergy ?? '',
+        dietaryPreferences: [...stored.dietaryPreferences],
+      };
       setAllergens(new Set(stored.allergens));
       setDietaryPreferences(new Set(stored.dietaryPreferences));
       setCustomAllergy(stored.customAllergy ?? '');
@@ -80,17 +90,18 @@ export function RestrictionForm({
 
   useEffect(() => {
     if (!draftReady || !draftName || !ownerId || draftRevision.current === 0) return;
-    const timeout = setTimeout(() => {
+    const timeout = scheduleDraftSave(draftRevision, () => {
       void saveDraft(draftName, {
         allergens: [...allergens],
         customAllergy,
         dietaryPreferences: [...dietaryPreferences],
       }, ownerId).catch(() => undefined);
-    }, 150);
+    });
     return () => clearTimeout(timeout);
   }, [allergens, customAllergy, dietaryPreferences, draftName, draftReady, ownerId]);
 
   async function submit() {
+    if (!draftReady) return;
     const submittedRevision = draftRevision.current;
     const restrictions = {
       allergens: [...allergens],
@@ -102,6 +113,8 @@ export function RestrictionForm({
       if (draftRevision.current === submittedRevision) {
         draftRevision.current = 0;
         if (draftName && ownerId) await clearDraft(draftName, ownerId).catch(() => undefined);
+      } else if (draftName && ownerId) {
+        await saveDraft(draftName, latestDraft.current, ownerId).catch(() => undefined);
       }
     } catch (error) {
       setSubmitError(error);
@@ -111,29 +124,29 @@ export function RestrictionForm({
   function toggleAllergy(allergen: string) {
     draftRevision.current += 1;
     const normalized = normalizeIngredientName(allergen);
-    setAllergens((current) => {
-      const next = new Set(current);
-      if (next.has(normalized)) next.delete(normalized);
-      else next.add(normalized);
-      return next;
-    });
+    const next = new Set(latestDraft.current.allergens);
+    if (next.has(normalized)) next.delete(normalized);
+    else next.add(normalized);
+    latestDraft.current = { ...latestDraft.current, allergens: [...next] };
+    setAllergens(next);
   }
 
   function toggleDietaryPreference(preference: string) {
     draftRevision.current += 1;
-    setDietaryPreferences((current) => {
-      const next = new Set(current);
-      if (next.has(preference)) next.delete(preference);
-      else next.add(preference);
-      return next;
-    });
+    const next = new Set(latestDraft.current.dietaryPreferences);
+    if (next.has(preference)) next.delete(preference);
+    else next.add(preference);
+    latestDraft.current = { ...latestDraft.current, dietaryPreferences: [...next] };
+    setDietaryPreferences(next);
   }
 
   function addCustomAllergy() {
     const normalized = normalizeIngredientName(customAllergy);
     if (!normalized) return;
     draftRevision.current += 1;
-    setAllergens((current) => new Set(current).add(normalized));
+    const next = new Set(latestDraft.current.allergens).add(normalized);
+    latestDraft.current = { ...latestDraft.current, allergens: [...next], customAllergy: '' };
+    setAllergens(next);
     setCustomAllergy('');
   }
 
@@ -161,6 +174,7 @@ export function RestrictionForm({
             accessibilityLabel="Custom allergy"
             onChangeText={(value) => {
               draftRevision.current += 1;
+              latestDraft.current = { ...latestDraft.current, customAllergy: value };
               setCustomAllergy(value);
             }}
             onSubmitEditing={addCustomAllergy}
@@ -202,6 +216,7 @@ export function RestrictionForm({
 
       <AppButton
         accessibilityLabel="Save restrictions"
+        disabled={!draftReady}
         loading={saving}
         onPress={() => void submit()}
       >

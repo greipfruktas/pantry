@@ -44,6 +44,16 @@ describe('stable user-facing errors', () => {
   it('normalizes authentication and transport status aliases to stable copy', () => {
     expect(userFacingError({ code: 'invalid_credentials' }).code).toBe('INVALID_INPUT');
     expect(userFacingError({ status: 429 }).code).toBe('RATE_LIMITED');
-    expect(userFacingError({ status: 401 }).code).toBe('AUTH_REQUIRED');
+    expect(userFacingError({ status: 401 })).toMatchObject({
+      code: 'AUTH_REQUIRED',
+      retryLabel: 'Try again',
+    });
+  });
+
+  it('labels unsafe-generation recovery as the retry action it performs', () => {
+    expect(userFacingError({ code: 'UNSAFE_RECIPE' })).toMatchObject({
+      retryLabel: 'Try again',
+      title: 'No safe recipe found',
+    });
   });
 });

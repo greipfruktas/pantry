@@ -1,8 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from './supabase';
 
 const storage = new Map<string, string>();
 let authenticatedUserId = 'user-one';
+
+function deferred<T = void>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((complete) => { resolve = complete; });
+  return { promise, resolve };
+}
 
 vi.mock('@react-native-async-storage/async-storage', () => ({
   default: {
@@ -33,12 +40,14 @@ import {
   loadDraft,
   PersistedDraftAuthError,
   saveDraft,
+  scheduleDraftSave,
 } from './persisted-drafts';
 
 describe('persisted drafts', () => {
   beforeEach(() => {
     authenticatedUserId = 'user-one';
     storage.clear();
+    vi.clearAllMocks();
   });
 
   it('restores a generation draft after a failed request', async () => {
@@ -112,5 +121,63 @@ describe('persisted drafts', () => {
     await expect(loadDraft('cook', 'user-one')).resolves.toBeNull();
     await expect(loadDraft('recipe:one', 'user-one')).resolves.toBeNull();
     await expect(loadDraft('cook', 'user-two')).resolves.toEqual({ servings: 4 });
+  });
+
+  it('does not resurrect a draft when an already-started save finishes after clear', async () => {
+    const saveStarted = deferred();
+    const finishSave = deferred();
+    vi.mocked(AsyncStorage.setItem).mockImplementationOnce(async (key, value) => {
+      saveStarted.resolve();
+      await finishSave.promise;
+      storage.set(key, value);
+    });
+
+    const saving = saveDraft('cook', { servings: 2 }, 'user-one');
+    await saveStarted.promise;
+    const clearing = clearDraft('cook', 'user-one');
+    finishSave.resolve();
+    await Promise.all([saving, clearing]);
+
+    await expect(loadDraft('cook', 'user-one')).resolves.toBeNull();
+  });
+
+  it('orders account-wide clearing after any already-started draft save', async () => {
+    const saveStarted = deferred();
+    const finishSave = deferred();
+    vi.mocked(AsyncStorage.setItem).mockImplementationOnce(async (key, value) => {
+      saveStarted.resolve();
+      await finishSave.promise;
+      storage.set(key, value);
+    });
+
+    const saving = saveDraft('recipe:one', { title: 'Private' }, 'user-one');
+    await saveStarted.promise;
+    const clearing = clearAllDrafts('user-one');
+    finishSave.resolve();
+    await Promise.all([saving, clearing]);
+
+    await expect(loadDraft('recipe:one', 'user-one')).resolves.toBeNull();
+  });
+
+  it('blocks late local writes after an account owner is retired', async () => {
+    await clearAllDrafts('retired-owner', { preventFutureWrites: true });
+    vi.mocked(AsyncStorage.setItem).mockClear();
+
+    await saveDraft('cook', { servings: 2 }, 'retired-owner');
+
+    expect(AsyncStorage.setItem).not.toHaveBeenCalled();
+  });
+
+  it('invalidates a scheduled draft write when its submitted revision is cleared first', async () => {
+    vi.useFakeTimers();
+    const revision = { current: 1 };
+    const write = vi.fn();
+    scheduleDraftSave(revision, write);
+
+    revision.current = 0;
+    await vi.advanceTimersByTimeAsync(150);
+
+    expect(write).not.toHaveBeenCalled();
+    vi.useRealTimers();
   });
 });

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { AccessibilityInfo } from 'react-native';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -12,7 +12,10 @@ const drafts = vi.hoisted(() => ({
   saveDraft: vi.fn(),
 }));
 
-vi.mock('@/src/lib/persisted-drafts', () => drafts);
+vi.mock('@/src/lib/persisted-drafts', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/src/lib/persisted-drafts')>(),
+  ...drafts,
+}));
 
 vi.mock('react-native', async (importOriginal) => {
   const reactNative = await importOriginal<typeof import('react-native')>();
@@ -128,6 +131,112 @@ describe('RecipeEditor', () => {
       'recipe:11111111-1111-4111-8111-111111111111',
       'user-1',
     );
+  });
+
+  it('does not overwrite edits entered before a slow draft restore finishes', async () => {
+    const loadingDraft = deferred<unknown>();
+    drafts.loadDraft.mockReturnValue(loadingDraft.promise);
+
+    render(<RecipeEditor onSave={vi.fn()} ownerId="user-1" recipe={savedRecipe()} />);
+    fireEvent.changeText(screen.getByLabelText('Recipe title'), 'Fresh local edit');
+    loadingDraft.resolve({
+      baseVersion: 3,
+      ingredients: [{ amount: '2', name: 'tomato', unit: 'each' }],
+      notes: 'Stale notes',
+      recipeId: '11111111-1111-4111-8111-111111111111',
+      servings: '2',
+      steps: ['Stale step.'],
+      title: 'Stale recovered title',
+    });
+
+    await waitFor(() => expect(drafts.loadDraft).toHaveBeenCalled());
+    expect(screen.getByLabelText('Recipe title').props.value).toBe('Fresh local edit');
+  });
+
+  it('keeps recipe submission inactive until the owner draft finishes loading', async () => {
+    const loadingDraft = deferred<unknown>();
+    drafts.loadDraft.mockReturnValue(loadingDraft.promise);
+    const onFavoriteChange = vi.fn().mockResolvedValue(savedRecipe({ isFavorite: true }));
+    const onMarkCooked = vi.fn().mockResolvedValue(savedRecipe({ cookedAt: '2026-08-09T10:00:00.000Z' }));
+    const onSave = vi.fn().mockImplementation(async (recipe: UserRecipe) => ({
+      ...recipe,
+      version: 4,
+    }));
+    render(
+      <RecipeEditor
+        onFavoriteChange={onFavoriteChange}
+        onMarkCooked={onMarkCooked}
+        onSave={onSave}
+        ownerId="user-1"
+        recipe={savedRecipe()}
+      />,
+    );
+
+    const saveButton = screen.getByLabelText('Save changes');
+    const cookedButton = screen.getByLabelText('Mark cooked');
+    const favoriteButton = screen.getByLabelText('Add to favorites');
+    expect(saveButton.props.accessibilityState.disabled).toBe(true);
+    expect(cookedButton.props.accessibilityState.disabled).toBe(true);
+    expect(favoriteButton.props.accessibilityState.disabled).toBe(true);
+    fireEvent.press(saveButton);
+    fireEvent.press(cookedButton);
+    fireEvent.press(favoriteButton);
+    expect(onSave).not.toHaveBeenCalled();
+    expect(onMarkCooked).not.toHaveBeenCalled();
+    expect(onFavoriteChange).not.toHaveBeenCalled();
+    expect(drafts.clearDraft).not.toHaveBeenCalled();
+
+    await act(async () => loadingDraft.resolve({
+      baseVersion: 3,
+      ingredients: [{ amount: '2', name: 'tomato', unit: 'each' }],
+      notes: 'Recovered notes',
+      recipeId: '11111111-1111-4111-8111-111111111111',
+      servings: '2',
+      steps: ['Recovered step.'],
+      title: 'Recovered title',
+    }));
+    await waitFor(() => expect(screen.getByLabelText('Save changes').props.accessibilityState.disabled).toBe(false));
+    fireEvent.press(screen.getByLabelText('Save changes'));
+
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith(
+      expect.objectContaining({ notes: 'Recovered notes', title: 'Recovered title' }),
+      3,
+    ));
+  });
+
+  it('keeps conflict reload inactive while a newly scoped owner draft is loading', async () => {
+    const conflict = Object.assign(new Error('RECIPE_CONFLICT'), { code: 'RECIPE_CONFLICT' });
+    const onReload = vi.fn().mockResolvedValue(savedRecipe({ version: 4 }));
+    const onSave = vi.fn().mockRejectedValue(conflict);
+    const view = render(
+      <RecipeEditor onReload={onReload} onSave={onSave} recipe={savedRecipe()} />,
+    );
+    fireEvent.changeText(screen.getByLabelText('Recipe title'), 'Conflicting edit');
+    fireEvent.press(screen.getByLabelText('Save changes'));
+    await screen.findByText('Loading the latest version will discard your unsaved edits.');
+
+    const loadingDraft = deferred<unknown>();
+    drafts.loadDraft.mockReturnValue(loadingDraft.promise);
+    view.rerender(
+      <RecipeEditor
+        onReload={onReload}
+        onSave={onSave}
+        ownerId="user-1"
+        recipe={savedRecipe()}
+      />,
+    );
+
+    const reloadButton = screen.getByLabelText('Discard edits and load latest');
+    expect(reloadButton.props.accessibilityState.disabled).toBe(true);
+    fireEvent.press(reloadButton);
+    expect(onReload).not.toHaveBeenCalled();
+
+    await act(async () => loadingDraft.resolve(null));
+    await waitFor(() => expect(
+      screen.getByLabelText('Discard edits and load latest').props.accessibilityState.disabled,
+    ).toBe(false));
+    fireEvent.press(screen.getByLabelText('Discard edits and load latest'));
+    await waitFor(() => expect(onReload).toHaveBeenCalledTimes(1));
   });
 
   it('marks a recipe cooked and toggles its favorite state without changing the draft', async () => {

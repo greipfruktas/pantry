@@ -41,9 +41,9 @@ toolchain are release-gate prerequisites.
 | Recipe edits preserve trusted data and expose conflicts | recipe editor/repository/migration tests; `tests/e2e/saved-recipe.spec.ts`; manual Conflict journey | [ ] |
 | Account-synced history and favorites | `tests/e2e/cross-device.spec.ts`, `tests/e2e/saved-recipe.spec.ts`, `supabase/tests/recipe_library.test.sql` | [ ] |
 | Photo permission, validation, owner isolation, and deterministic native flow | photo UI/API/Edge tests; `supabase/tests/rls.test.sql`; native harness tests and both Maestro flows | [ ] |
-| Draft recovery, actionable stable errors, offline notice, and retained retry input | persisted-draft/form tests, ErrorState/error-copy/OfflineBanner tests, `tests/e2e/accessibility.spec.ts` | [ ] |
-| Expired scans and expired orphans are deleted without touching current data | `supabase/functions/delete-expired-scans/index.test.ts`; seeded deployment cleanup check | [ ] |
-| Explicit owner-safe scan/account deletion | account-data Edge/API/UI tests; manual Privacy journey | [ ] |
+| Draft recovery, actionable stable errors, native/web offline notice, and retained retry input | persisted-draft/form tests, ErrorState/error-copy/OfflineBanner/native-network tests, `tests/e2e/accessibility.spec.ts` | [ ] |
+| Expired scans and expired orphans at any folder depth are deleted without touching current data | cleanup/recursive-list tests; seeded deployment cleanup check | [ ] |
+| Explicit owner-safe scan/account deletion with a persistent upload tombstone, signed-capability guard, and final sweep | account-data Edge/API/UI/migration tests, `supabase/tests/rls.test.sql`; manual Privacy journey | [ ] |
 | Keyboard order, focus restoration, live errors, headings, names, and 44px targets | UI component tests, `tests/e2e/accessibility.spec.ts`; mobile screen-reader pass | [ ] |
 | Web, iOS, and Android share one schema and typed contract | TypeScript check, all three Expo exports, migration/pgTAP gate | [ ] |
 
@@ -100,10 +100,13 @@ toolchain are release-gate prerequisites.
 - [ ] Seed one current scan, one expired scan, and one expired orphan object. Invoke scheduled
   cleanup twice; verify only expired data is removed and the second run performs zero deletions.
 - [ ] Delete stored photos and verify owned rows, referenced objects, and owner-prefix orphans are
-  gone while another account's data remains.
+  gone at the owner root and nested folder depths while another account's data remains.
 - [ ] Cancel account deletion and verify focus returns to the trigger. Confirm anything except exact
-  `DELETE` is rejected. Complete deletion in a disposable account and verify auth plus all owned
-  product data are gone.
+  `DELETE` is rejected. During deletion, attempt an upload from a second current session and verify
+  it is rejected. In a disposable account, obtain a signed upload token before starting deletion,
+  complete deletion, then verify redeeming that token is rejected and creates neither object
+  metadata nor a stored blob. Verify auth plus all owned product data and nested Storage objects are
+  gone, and confirm a stale JWT cannot upload afterward.
 
 ## Deployment configuration
 
@@ -111,8 +114,8 @@ toolchain are release-gate prerequisites.
 - [ ] Edge secrets: `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `RECIPE_AI_API_KEY`,
   `RECIPE_AI_API_URL`, `RECIPE_AI_MODEL`, `VISION_AI_API_KEY`, `VISION_AI_API_URL`,
   `VISION_AI_MODEL`, `NUTRITION_API_KEY`, `NUTRITION_API_URL`.
-- [ ] Optional positive retention override: `PHOTO_SCAN_RETENTION_HOURS` (default `23`). Confirm
-  expiry age plus the scheduler's maximum interval is no greater than 24 hours.
+- [ ] Optional retention override: `PHOTO_SCAN_RETENTION_HOURS` (default `23`, positive maximum
+  `23`). Confirm expiry age plus the scheduler's maximum interval is no greater than 24 hours.
 - [ ] No secret value is committed, embedded in Expo exports, printed in logs, screenshots, or
   stored in the release report.
 - [ ] Apply every tracked migration to the target Supabase project and run every pgTAP suite against
@@ -120,7 +123,8 @@ toolchain are release-gate prerequisites.
 - [ ] Configure a secret-bearing server scheduler to POST `delete-expired-scans` at least hourly;
   alert on non-2xx results and on a missed 24-hour deletion deadline.
 - [ ] Verify the `food-scans` bucket is private and production RLS/storage policies reject
-  cross-owner reads/writes/deletes.
+  cross-owner reads/writes/deletes. Confirm the deletion tombstone trigger remains installed after
+  applying Storage service upgrades.
 
 ## Final approval
 

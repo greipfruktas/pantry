@@ -10,7 +10,7 @@ import {
 
 import type { IngredientInput } from '@/src/domain/ingredients';
 import type { UserRecipe } from '@/src/domain/recipes';
-import { clearDraft, loadDraft, saveDraft } from '@/src/lib/persisted-drafts';
+import { clearDraft, loadDraft, saveDraft, scheduleDraftSave } from '@/src/lib/persisted-drafts';
 import { NutritionPanel } from './NutritionPanel';
 import { tokens } from '@/src/theme/tokens';
 import { AppButton } from '@/src/ui/Button';
@@ -170,7 +170,7 @@ export function RecipeEditor({
     }
     setDraftReady(false);
     void loadDraft<unknown>(draftName, ownerId).then((stored) => {
-      if (!active || !isRecipeEditDraft(stored, recipe.id)) return;
+      if (!active || draftRevisionRef.current !== 0 || !isRecipeEditDraft(stored, recipe.id)) return;
       setPersisted({ ...recipe, version: stored.baseVersion });
       setTitle(stored.title);
       setServings(stored.servings);
@@ -186,7 +186,7 @@ export function RecipeEditor({
 
   useEffect(() => {
     if (!draftReady || !ownerId || draftRevisionRef.current === 0) return;
-    const timeout = setTimeout(() => {
+    const timeout = scheduleDraftSave(draftRevisionRef, () => {
       void saveDraft(draftName, {
         baseVersion: persisted.version,
         ingredients,
@@ -196,7 +196,7 @@ export function RecipeEditor({
         steps,
         title,
       }, ownerId).catch(() => undefined);
-    }, 150);
+    });
     return () => clearTimeout(timeout);
   }, [draftName, draftReady, ingredients, notes, ownerId, persisted.version, recipe.id, servings, steps, title]);
 
@@ -224,6 +224,7 @@ export function RecipeEditor({
   }
 
   async function save() {
+    if (!draftReady) return;
     setError(null);
     setStatus(null);
     const parsedServings = Number(servings.trim().replace(',', '.'));
@@ -311,7 +312,7 @@ export function RecipeEditor({
   }
 
   async function loadLatest() {
-    if (!onReload) return;
+    if (!draftReady || !onReload) return;
     setReloading(true);
     setError(null);
     try {
@@ -329,7 +330,7 @@ export function RecipeEditor({
   }
 
   async function markAsCooked() {
-    if (!onMarkCooked) return;
+    if (!draftReady || !onMarkCooked) return;
     setMarkingCooked(true);
     setError(null);
     try {
@@ -344,7 +345,7 @@ export function RecipeEditor({
   }
 
   async function toggleFavorite() {
-    if (!onFavoriteChange) return;
+    if (!draftReady || !onFavoriteChange) return;
     const nextFavorite = !persisted.isFavorite;
     setFavoriting(true);
     setError(null);
@@ -373,6 +374,7 @@ export function RecipeEditor({
           <AppText>Loading the latest version will discard your unsaved edits.</AppText>
           <AppButton
             accessibilityLabel="Discard edits and load latest"
+            disabled={!draftReady}
             loading={reloading}
             onPress={() => void loadLatest()}
             ref={conflictButtonRef}
@@ -520,17 +522,28 @@ export function RecipeEditor({
       </View>
 
       <View style={styles.actions}>
-        <AppButton accessibilityLabel="Save changes" loading={saving} onPress={() => void save()}>
+        <AppButton
+          accessibilityLabel="Save changes"
+          disabled={!draftReady}
+          loading={saving}
+          onPress={() => void save()}
+        >
           Save changes
         </AppButton>
         {onMarkCooked ? (
-          <AppButton accessibilityLabel="Mark cooked" loading={markingCooked} onPress={() => void markAsCooked()}>
+          <AppButton
+            accessibilityLabel="Mark cooked"
+            disabled={!draftReady}
+            loading={markingCooked}
+            onPress={() => void markAsCooked()}
+          >
             Mark cooked
           </AppButton>
         ) : null}
         {onFavoriteChange ? (
           <AppButton
             accessibilityLabel={persisted.isFavorite ? 'Remove from favorites' : 'Add to favorites'}
+            disabled={!draftReady}
             loading={favoriting}
             onPress={() => void toggleFavorite()}
           >

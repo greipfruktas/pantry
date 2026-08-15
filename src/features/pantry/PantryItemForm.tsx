@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { StyleSheet, TextInput, View } from 'react-native';
 
-import { clearDraft, loadDraft, saveDraft } from '@/src/lib/persisted-drafts';
+import { clearDraft, loadDraft, saveDraft, scheduleDraftSave } from '@/src/lib/persisted-drafts';
 import { tokens } from '@/src/theme/tokens';
 import { AppButton } from '@/src/ui/Button';
 import { ErrorState } from '@/src/ui/ErrorState';
@@ -46,11 +46,22 @@ export function PantryItemForm({
   const [submitError, setSubmitError] = useState<unknown>(null);
   const [draftReady, setDraftReady] = useState(!draftName || !ownerId);
   const draftRevision = useRef(0);
+  const latestDraft = useRef<PantryFormDraft>({
+    name: initialValue?.name ?? '',
+    quantity: initialValue?.quantity?.toString() ?? '',
+    unit: initialValue?.unit ?? '',
+  });
 
   useEffect(() => {
-    setName(initialValue?.name ?? '');
-    setQuantity(initialValue?.quantity?.toString() ?? '');
-    setUnit(initialValue?.unit ?? '');
+    const nextDraft = {
+      name: initialValue?.name ?? '',
+      quantity: initialValue?.quantity?.toString() ?? '',
+      unit: initialValue?.unit ?? '',
+    };
+    latestDraft.current = nextDraft;
+    setName(nextDraft.name);
+    setQuantity(nextDraft.quantity);
+    setUnit(nextDraft.unit);
     setError(null);
     setSubmitError(null);
     draftRevision.current = 0;
@@ -66,6 +77,7 @@ export function PantryItemForm({
     draftRevision.current = 0;
     void loadDraft<unknown>(draftName, ownerId).then((stored) => {
       if (!active || draftRevision.current !== 0 || !isPantryFormDraft(stored)) return;
+      latestDraft.current = stored;
       setName(stored.name);
       setQuantity(stored.quantity);
       setUnit(stored.unit);
@@ -77,13 +89,14 @@ export function PantryItemForm({
 
   useEffect(() => {
     if (!draftReady || !draftName || !ownerId || draftRevision.current === 0) return;
-    const timeout = setTimeout(() => {
+    const timeout = scheduleDraftSave(draftRevision, () => {
       void saveDraft(draftName, { name, quantity, unit }, ownerId).catch(() => undefined);
-    }, 150);
+    });
     return () => clearTimeout(timeout);
   }, [draftName, draftReady, name, ownerId, quantity, unit]);
 
   async function submit() {
+    if (!draftReady) return;
     const submittedRevision = draftRevision.current;
     const trimmedName = name.trim();
     const parsedQuantity = quantity.trim() ? Number(quantity) : null;
@@ -103,10 +116,13 @@ export function PantryItemForm({
         draftRevision.current = 0;
         if (draftName && ownerId) await clearDraft(draftName, ownerId).catch(() => undefined);
         if (!initialValue) {
+          latestDraft.current = { name: '', quantity: '', unit: '' };
           setName('');
           setQuantity('');
           setUnit('');
         }
+      } else if (draftName && ownerId) {
+        await saveDraft(draftName, latestDraft.current, ownerId).catch(() => undefined);
       }
     } catch (saveError) {
       setSubmitError(saveError);
@@ -114,6 +130,7 @@ export function PantryItemForm({
   }
 
   async function cancel() {
+    if (!draftReady) return;
     draftRevision.current = 0;
     if (draftName && ownerId) await clearDraft(draftName, ownerId).catch(() => undefined);
     onCancel?.();
@@ -127,6 +144,7 @@ export function PantryItemForm({
         autoCapitalize="sentences"
         onChangeText={(value) => {
           draftRevision.current += 1;
+          latestDraft.current = { ...latestDraft.current, name: value };
           setName(value);
         }}
         placeholder="e.g. chickpeas"
@@ -139,6 +157,7 @@ export function PantryItemForm({
           keyboardType="decimal-pad"
           onChangeText={(value) => {
             draftRevision.current += 1;
+            latestDraft.current = { ...latestDraft.current, quantity: value };
             setQuantity(value);
           }}
           placeholder="Quantity"
@@ -149,6 +168,7 @@ export function PantryItemForm({
           accessibilityLabel="Unit"
           onChangeText={(value) => {
             draftRevision.current += 1;
+            latestDraft.current = { ...latestDraft.current, unit: value };
             setUnit(value);
           }}
           placeholder="Unit"
@@ -161,6 +181,7 @@ export function PantryItemForm({
       <View style={styles.actions}>
         <AppButton
           accessibilityLabel={initialValue ? 'Save pantry item' : 'Add pantry item'}
+          disabled={!draftReady}
           loading={saving}
           onPress={() => void submit()}
           style={styles.flex}
@@ -168,7 +189,12 @@ export function PantryItemForm({
           {initialValue ? 'Save' : 'Add'}
         </AppButton>
         {onCancel ? (
-          <AppButton accessibilityLabel="Cancel editing" onPress={() => void cancel()} style={styles.secondary}>
+          <AppButton
+            accessibilityLabel="Cancel editing"
+            disabled={!draftReady}
+            onPress={() => void cancel()}
+            style={styles.secondary}
+          >
             Cancel
           </AppButton>
         ) : null}

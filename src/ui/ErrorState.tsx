@@ -38,16 +38,18 @@ export function ErrorState({ error, onRetry, retrying = false }: ErrorStateProps
   }, [detail.code]);
 
   return (
-    <View
-      ref={container}
-      accessible
-      accessibilityLiveRegion="assertive"
-      accessibilityRole="alert"
-      focusable
-      style={styles.card}
-    >
-      <AppText variant="label">{detail.title}</AppText>
-      <AppText>{detail.message}</AppText>
+    <View style={styles.card}>
+      <View
+        ref={container}
+        accessible
+        accessibilityLiveRegion="assertive"
+        accessibilityRole="alert"
+        focusable
+        style={styles.message}
+      >
+        <AppText variant="label">{detail.title}</AppText>
+        <AppText>{detail.message}</AppText>
+      </View>
       {onRetry ? (
         <AppButton
           accessibilityLabel={detail.retryLabel}
@@ -72,4 +74,5 @@ const styles = StyleSheet.create({
     padding: tokens.spacing.medium,
   },
   action: { alignSelf: 'flex-start' },
+  message: { gap: tokens.spacing.small },
 });

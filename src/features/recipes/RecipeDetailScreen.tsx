@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 
 import type { IngredientInput } from '@/src/domain/ingredients';
 import type { NutritionResult } from '@/src/domain/nutrition';
 import { scaleDecimal } from '@/src/domain/nutrition';
 import { GeneratedRecipeSchema, scaleRecipe, type GeneratedRecipe } from '@/src/domain/recipes';
-import { clearDraft, loadDraft, saveDraft } from '@/src/lib/persisted-drafts';
+import { clearDraft, loadDraft, saveDraft, scheduleDraftSave } from '@/src/lib/persisted-drafts';
 import { tokens } from '@/src/theme/tokens';
 import { AppButton } from '@/src/ui/Button';
 import { ErrorState } from '@/src/ui/ErrorState';
@@ -171,6 +171,7 @@ export function RecipeDetailScreen({
   const [loadAttempt, setLoadAttempt] = useState(0);
   const draftRevision = useRef(0);
   const latestCalculation = useRef(0);
+  const latestDraft = useRef<PersistedGeneratedRecipeDraft | null>(null);
   const draftName = `generated-recipe:${recipeId}`;
 
   useEffect(() => {
@@ -189,13 +190,20 @@ export function RecipeDetailScreen({
     ]).then(([loaded, stored]) => {
       if (!active) return;
       if (isPersistedGeneratedRecipeDraft(stored, recipeId)) {
+        latestDraft.current = stored;
         setRecipe(stored.recipe);
         setDrafts(stored.drafts);
         setConfirmationRevision(stored.confirmationRevision);
       } else {
         const initialRecipe = { ...loaded, nutrition: asEstimate(loaded.nutrition) };
+        latestDraft.current = {
+          confirmationRevision: 0,
+          drafts: initialDrafts(initialRecipe.ingredients),
+          recipe: initialRecipe,
+          recipeId,
+        };
         setRecipe(initialRecipe);
-        setDrafts(initialDrafts(initialRecipe.ingredients));
+        setDrafts(latestDraft.current.drafts);
       }
     }).catch((error) => {
       if (active) setLoadError(error);
@@ -211,16 +219,21 @@ export function RecipeDetailScreen({
     };
   }, [draftName, loadAttempt, loadRecipe, ownerId, recipeId]);
 
+  useLayoutEffect(() => {
+    if (!recipe) return;
+    latestDraft.current = { confirmationRevision, drafts, recipe, recipeId };
+  }, [confirmationRevision, drafts, recipe, recipeId]);
+
   useEffect(() => {
     if (!draftReady || !ownerId || !recipe || draftRevision.current === 0) return;
-    const timeout = setTimeout(() => {
+    const timeout = scheduleDraftSave(draftRevision, () => {
       void saveDraft(draftName, {
         confirmationRevision,
         drafts,
         recipe,
         recipeId,
       } satisfies PersistedGeneratedRecipeDraft, ownerId).catch(() => undefined);
-    }, 150);
+    });
     return () => clearTimeout(timeout);
   }, [confirmationRevision, draftName, draftReady, drafts, ownerId, recipe, recipeId]);
 
@@ -405,6 +418,8 @@ export function RecipeDetailScreen({
       if (draftRevision.current === submittedRevision) {
         draftRevision.current = 0;
         if (ownerId) await clearDraft(draftName, ownerId).catch(() => undefined);
+      } else if (ownerId && latestDraft.current) {
+        await saveDraft(draftName, latestDraft.current, ownerId).catch(() => undefined);
       }
     } catch (error) {
       setSaveError(error);

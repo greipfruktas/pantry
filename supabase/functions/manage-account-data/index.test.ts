@@ -18,6 +18,7 @@ const USER_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 
 function repository(events: string[]): AccountDataRepository {
   return {
+    beginAccountDeletion: async (userId) => { events.push(`block:${userId}`); },
     deleteAccount: async (userId) => { events.push(`account:${userId}`); },
     deleteScans: async (userId) => {
       events.push(`scans:${userId}`);
@@ -59,7 +60,7 @@ testCase('requires an exact explicit confirmation before deleting an account', a
   assert.deepEqual(events, []);
 });
 
-testCase('removes owned scan objects before the database-backed account', async () => {
+testCase('blocks uploads before removing scans and the database-backed account', async () => {
   const events: string[] = [];
   const response = await createManageAccountDataHandler({
     authenticate: async () => ({ userId: USER_ID }),
@@ -67,7 +68,12 @@ testCase('removes owned scan objects before the database-backed account', async 
   })(request({ action: 'delete-account', confirmation: 'DELETE' }));
 
   assert.equal(response.status, 200);
-  assert.deepEqual(events, [`scans:${USER_ID}`, `account:${USER_ID}`]);
+  assert.deepEqual(events, [
+    `block:${USER_ID}`,
+    `scans:${USER_ID}`,
+    `scans:${USER_ID}`,
+    `account:${USER_ID}`,
+  ]);
 });
 
 testCase('rejects unauthenticated requests before creating a service repository', async () => {
@@ -82,6 +88,47 @@ testCase('rejects unauthenticated requests before creating a service repository'
 
   assert.equal(response.status, 401);
   assert.equal(repositoryCreated, false);
+});
+
+testCase('bounds a stalled authenticated request body read', async () => {
+  let cancelled = false;
+  let repositoryCreated = false;
+  const body = new ReadableStream<Uint8Array>({
+    cancel: () => { cancelled = true; },
+    start: (controller) => {
+      controller.enqueue(new TextEncoder().encode('{"action":'));
+    },
+  });
+  const stalledRequest = new Request('http://localhost/manage-account-data', {
+    body,
+    headers: { authorization: 'Bearer owner-token', 'content-type': 'application/json' },
+    method: 'POST',
+    duplex: 'half',
+  } as RequestInit & { duplex: 'half' });
+  let guard: ReturnType<typeof setTimeout> | undefined;
+  const guardPromise = new Promise<never>((_resolve, reject) => {
+    guard = setTimeout(() => reject(new Error('request body read did not settle')), 250);
+  });
+  let response: Response;
+  try {
+    response = await Promise.race([
+      createManageAccountDataHandler({
+        authenticate: async () => ({ userId: USER_ID }),
+        bodyTimeoutMs: 5,
+        createRepository: () => {
+          repositoryCreated = true;
+          return repository([]);
+        },
+      })(stalledRequest),
+      guardPromise,
+    ]);
+  } finally {
+    if (guard !== undefined) clearTimeout(guard);
+  }
+
+  assert.equal(response.status, 400);
+  assert.equal(repositoryCreated, false);
+  assert.equal(cancelled, true);
 });
 
 testCase('deletes referenced and orphan owner objects before rows and is idempotent', async () => {

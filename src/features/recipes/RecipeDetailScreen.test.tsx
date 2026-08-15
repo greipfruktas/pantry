@@ -5,7 +5,8 @@ import type { NutritionResult } from '@/src/domain/nutrition';
 import { recipeFixture } from '@/src/domain/test-fixtures';
 import { RecipeDetailScreen } from './RecipeDetailScreen';
 
-vi.mock('@/src/lib/persisted-drafts', () => ({
+vi.mock('@/src/lib/persisted-drafts', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/src/lib/persisted-drafts')>(),
   clearDraft: vi.fn(),
   loadDraft: vi.fn(),
   saveDraft: vi.fn(),
@@ -110,6 +111,42 @@ describe('RecipeDetailScreen', () => {
 
     await waitFor(() => expect(onSaveGenerated).toHaveBeenCalledTimes(2));
     expect(clearDraft).toHaveBeenCalledWith(`generated-recipe:${recipe.id}`, 'owner-1');
+  });
+
+  it('persists a newer recipe draft when a successful save immediately unmounts the screen', async () => {
+    const recipe = estimatedRecipe();
+    const pendingSave = deferred<void>();
+    const onSaveGenerated = vi.fn(() => pendingSave.promise);
+    const view = render(
+      <RecipeDetailScreen
+        calculateNutrition={vi.fn()}
+        loadRecipe={async () => recipe}
+        onSaveGenerated={onSaveGenerated}
+        ownerId="owner-1"
+        recipeId={recipe.id}
+      />,
+    );
+
+    await screen.findByText('Soft eggs');
+    fireEvent.press(screen.getByLabelText('Save recipe'));
+    await waitFor(() => expect(onSaveGenerated).toHaveBeenCalledTimes(1));
+    fireEvent.changeText(screen.getByLabelText('Amount for egg'), '2.25');
+
+    await act(async () => {
+      pendingSave.resolve();
+      view.unmount();
+      await pendingSave.promise;
+    });
+
+    await waitFor(() => expect(saveDraft).toHaveBeenLastCalledWith(
+      `generated-recipe:${recipe.id}`,
+      expect.objectContaining({
+        drafts: [expect.objectContaining({ amountText: '2.25' })],
+        recipeId: recipe.id,
+      }),
+      'owner-1',
+    ));
+    expect(clearDraft).not.toHaveBeenCalled();
   });
 
   it('offers an authenticated personal snapshot action for the persisted generated recipe', async () => {

@@ -42,9 +42,9 @@ const rateLimitAliases = new Set([
 
 const copy: Record<StableErrorCode, Omit<UserFacingError, 'code'>> = {
   AUTH_REQUIRED: {
-    message: 'Sign in again, then retry. Your changes are still here.',
-    retryLabel: 'Sign in again',
-    title: 'Your session ended',
+    message: 'Try once more. If your session ended, return to sign in. Your changes are still here.',
+    retryLabel: 'Try again',
+    title: 'We couldn’t verify your session',
   },
   DELETE_FAILED: {
     message: 'Some requested data may remain. Try again or contact support.',
@@ -78,7 +78,7 @@ const copy: Record<StableErrorCode, Omit<UserFacingError, 'code'>> = {
   },
   UNSAFE_RECIPE: {
     message: 'No suggestion passed your active allergy rules. Review your ingredients and try again.',
-    retryLabel: 'Review ingredients',
+    retryLabel: 'Try again',
     title: 'No safe recipe found',
   },
   UNKNOWN: {

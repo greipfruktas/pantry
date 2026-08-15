@@ -65,8 +65,12 @@ export function PrivacyControls({ ownerId }: { ownerId: string }) {
     setStatus(null);
     setRetry(() => () => void removeAccount());
     try {
-      await deleteAccountData('DELETE', ownerId);
-      setStatus('Account deleted.');
+      const localCleanup = await deleteAccountData('DELETE', ownerId);
+      setConfirmAccount(false);
+      setConfirmation('');
+      setStatus(localCleanup.draftsCleared && localCleanup.sessionCleared
+        ? 'Account deleted.'
+        : 'Account deleted. Clear this app’s local storage before another person uses this device.');
       setRetry(null);
     } catch (deleteError) {
       setError(deleteError);
@@ -93,7 +97,7 @@ export function PrivacyControls({ ownerId }: { ownerId: string }) {
         Delete stored photos
       </AppButton>
       {confirmPhotos ? (
-        <View accessible style={styles.confirmation}>
+        <View style={styles.confirmation}>
           <AppText variant="label">Delete stored photos?</AppText>
           <AppText>This permanently deletes your uploaded food photos and scan records.</AppText>
           <AppButton
@@ -131,7 +135,7 @@ export function PrivacyControls({ ownerId }: { ownerId: string }) {
         Delete account
       </AppButton>
       {confirmAccount ? (
-        <View accessible style={styles.confirmation}>
+        <View style={styles.confirmation}>
           <AppText variant="label">Permanently delete your account?</AppText>
           <AppText>Type DELETE to confirm. This cannot be undone.</AppText>
           <TextInput

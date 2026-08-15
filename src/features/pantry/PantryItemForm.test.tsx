@@ -9,7 +9,10 @@ const drafts = vi.hoisted(() => ({
   saveDraft: vi.fn(),
 }));
 
-vi.mock('@/src/lib/persisted-drafts', () => drafts);
+vi.mock('@/src/lib/persisted-drafts', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/src/lib/persisted-drafts')>(),
+  ...drafts,
+}));
 vi.mock('react-native', async (importOriginal) => {
   const reactNative = await importOriginal<typeof import('react-native')>();
   return {
@@ -21,12 +24,56 @@ vi.mock('react-native', async (importOriginal) => {
   };
 });
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((complete) => {
+    resolve = complete;
+  });
+  return { promise, resolve };
+}
+
 describe('PantryItemForm draft recovery', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     drafts.clearDraft.mockResolvedValue(undefined);
     drafts.loadDraft.mockResolvedValue({ name: 'Chickpeas', quantity: '2', unit: 'cans' });
     drafts.saveDraft.mockResolvedValue(undefined);
+  });
+
+  it('keeps completion controls inactive until the owner draft finishes loading', async () => {
+    const loadingDraft = deferred<unknown>();
+    drafts.loadDraft.mockReturnValue(loadingDraft.promise);
+    const onCancel = vi.fn();
+    const onSubmit = vi.fn().mockResolvedValue(undefined);
+    render(
+      <PantryItemForm
+        draftName="pantry:edit"
+        initialValue={{ name: 'Initial item', quantity: 1, unit: 'each' }}
+        onCancel={onCancel}
+        onSubmit={onSubmit}
+        ownerId="user-1"
+      />,
+    );
+
+    const saveButton = screen.getByLabelText('Save pantry item');
+    const cancelButton = screen.getByLabelText('Cancel editing');
+    expect(saveButton.props.accessibilityState.disabled).toBe(true);
+    expect(cancelButton.props.accessibilityState.disabled).toBe(true);
+    fireEvent.press(saveButton);
+    fireEvent.press(cancelButton);
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(onCancel).not.toHaveBeenCalled();
+    expect(drafts.clearDraft).not.toHaveBeenCalled();
+
+    await act(async () => loadingDraft.resolve({ name: 'Recovered item', quantity: '2', unit: 'cans' }));
+    await waitFor(() => expect(screen.getByLabelText('Save pantry item').props.accessibilityState.disabled).toBe(false));
+    fireEvent.press(screen.getByLabelText('Save pantry item'));
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith({
+      name: 'Recovered item',
+      quantity: 2,
+      unit: 'cans',
+    }));
   });
 
   it('restores a failed pantry draft and clears it only after retry succeeds', async () => {
@@ -101,5 +148,36 @@ describe('PantryItemForm draft recovery', () => {
       expect.objectContaining({ name: 'Lentils' }),
       'user-1',
     ));
+  });
+
+  it('persists a newer pantry edit when a successful save immediately unmounts the form', async () => {
+    const pendingSave = deferred<void>();
+    const onSubmit = vi.fn(() => pendingSave.promise);
+    const view = render(
+      <PantryItemForm
+        draftName="pantry:new"
+        ownerId="user-1"
+        onSubmit={onSubmit}
+      />,
+    );
+
+    await waitFor(() => expect(screen.getByLabelText('Ingredient name').props.value).toBe('Chickpeas'));
+    fireEvent.changeText(screen.getByLabelText('Ingredient name'), 'Beans');
+    fireEvent.press(screen.getByLabelText('Add pantry item'));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    fireEvent.changeText(screen.getByLabelText('Ingredient name'), 'Lentils');
+
+    await act(async () => {
+      pendingSave.resolve();
+      view.unmount();
+      await pendingSave.promise;
+    });
+
+    await waitFor(() => expect(drafts.saveDraft).toHaveBeenLastCalledWith(
+      'pantry:new',
+      { name: 'Lentils', quantity: '2', unit: 'cans' },
+      'user-1',
+    ));
+    expect(drafts.clearDraft).not.toHaveBeenCalled();
   });
 });

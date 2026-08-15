@@ -28,7 +28,10 @@ vi.mock('@/src/features/auth/AuthProvider', () => ({
   useAuth: () => ({ user: { id: 'user-1' } }),
 }));
 
-vi.mock('@/src/lib/persisted-drafts', () => drafts);
+vi.mock('@/src/lib/persisted-drafts', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/src/lib/persisted-drafts')>(),
+  ...drafts,
+}));
 
 vi.mock('@/src/features/pantry/use-pantry', () => ({
   usePantry: () => ({ items: pantry.items, loading: false }),
@@ -188,6 +191,20 @@ describe('CookScreen', () => {
       ingredients: [{ name: 'Egg' }],
       servings: 2,
     }));
+  });
+
+  it('does not run a pending debounced write after a fast successful generation clears it', async () => {
+    const generate = vi.fn().mockResolvedValue({ recipes: [], requestId: 'request-1' });
+    render(<CookScreen generate={generate} />);
+    await waitFor(() => expect(drafts.loadDraft).toHaveBeenCalled());
+
+    fireEvent.changeText(screen.getByLabelText('Add ingredient'), 'Egg');
+    fireEvent.press(screen.getByLabelText('Add Egg'));
+    fireEvent.press(screen.getByLabelText('Find recipes'));
+    await waitFor(() => expect(drafts.clearDraft).toHaveBeenCalledWith('cook', 'user-1'));
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 175)); });
+
+    expect(drafts.saveDraft).toHaveBeenCalledTimes(1);
   });
 
   it('does not clear edits made while a successful generation is still pending', async () => {

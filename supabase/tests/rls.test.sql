@@ -76,7 +76,7 @@ grant execute on function tests.get_supabase_uid(text) to authenticated;
 
 begin;
 
-select plan(11);
+select plan(17);
 
 select tests.create_supabase_user('owner');
 select tests.create_supabase_user('other');
@@ -154,6 +154,65 @@ select results_eq(
   $$ select preference from public.dietary_preferences where user_id = tests.get_supabase_uid('owner') $$,
   $$ values ('vegetarian') $$,
   'the restriction RPC leaves another user dietary set untouched'
+);
+
+select throws_ok(
+  format(
+    $$ insert into public.account_deletions(user_id) values (%L::uuid) $$,
+    tests.get_supabase_uid('owner')
+  ),
+  '42501',
+  null,
+  'an authenticated account cannot create deletion tombstones'
+);
+
+select lives_ok(
+  format(
+    $$ insert into storage.objects(bucket_id, name) values ('food-scans', %L) $$,
+    tests.get_supabase_uid('owner')::text || '/before-deletion.jpg'
+  ),
+  'an active account can upload an owner-prefixed scan object'
+);
+
+reset role;
+insert into public.account_deletions(user_id) values (tests.get_supabase_uid('owner'));
+select tests.authenticate_as('owner');
+
+select is_empty(
+  $$ select * from public.account_deletions $$,
+  'deletion tombstones are hidden from authenticated clients'
+);
+
+select throws_ok(
+  format(
+    $$ insert into storage.objects(bucket_id, name) values ('food-scans', %L) $$,
+    tests.get_supabase_uid('owner')::text || '/after-deletion.jpg'
+  ),
+  '42501',
+  null,
+  'a deletion tombstone blocks new scan uploads'
+);
+
+select throws_ok(
+  format(
+    $$ update storage.objects set name = %L where bucket_id = 'food-scans' and name = %L $$,
+    tests.get_supabase_uid('owner')::text || '/changed-after-deletion.jpg',
+    tests.get_supabase_uid('owner')::text || '/before-deletion.jpg'
+  ),
+  '42501',
+  null,
+  'a deletion tombstone blocks scan object updates'
+);
+
+reset role;
+select throws_ok(
+  format(
+    $$ insert into storage.objects(bucket_id, name) values ('food-scans', %L) $$,
+    tests.get_supabase_uid('owner')::text || '/signed-after-deletion.jpg'
+  ),
+  '42501',
+  null,
+  'the tombstone trigger blocks a privileged signed-upload redemption'
 );
 
 select * from finish();

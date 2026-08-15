@@ -152,3 +152,43 @@ testCase('uses a 23-hour default cutoff so an hourly schedule stays within 24 ho
   assert.deepEqual(repository.removedRecords, ['ready-before-next-hour']);
   assert.deepEqual(repository.removedObjects, ['owner-a/ready.jpg']);
 });
+
+testCase('rejects retention configuration that can violate the 24-hour promise', async () => {
+  let repositoryCreated = false;
+  const response = await createDeleteExpiredScansHandler({
+    authorize: () => true,
+    createRepository: () => {
+      repositoryCreated = true;
+      return new MemoryCleanupRepository([], []);
+    },
+    retentionMs: 24 * 60 * 60 * 1_000,
+  })(new Request('http://localhost/delete-expired-scans', { method: 'POST' }));
+
+  assert.equal(response.status, 503);
+  assert.equal(repositoryCreated, false);
+  assert.deepEqual(await response.json(), { error: { code: 'CLEANUP_UNAVAILABLE' } });
+});
+
+testCase('keeps an object when a current record still references an expired record path', async () => {
+  const repository = new MemoryCleanupRepository(
+    [
+      {
+        createdAt: '2026-08-07T08:00:00.000Z',
+        id: 'expired-scan',
+        storagePath: 'owner-a/shared.jpg',
+      },
+      {
+        createdAt: '2026-08-09T08:00:00.000Z',
+        id: 'current-scan',
+        storagePath: 'owner-a/shared.jpg',
+      },
+    ],
+    [{ createdAt: '2026-08-07T08:00:00.000Z', path: 'owner-a/shared.jpg' }],
+  );
+
+  const result = await cleanupExpiredScans(repository, CUTOFF);
+
+  assert.deepEqual(repository.removedObjects, []);
+  assert.deepEqual(repository.removedRecords, ['expired-scan']);
+  assert.deepEqual(result, { deletedObjects: 0, deletedRecords: 1 });
+});

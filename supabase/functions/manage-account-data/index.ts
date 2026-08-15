@@ -2,9 +2,11 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
 
 import { authenticateRequest } from '../_shared/auth.ts';
+import { listStorageObjectsRecursively } from '../_shared/list-storage.ts';
 import { readBoundedBody } from '../_shared/read-body.ts';
 
 const MAX_REQUEST_BYTES = 1_024;
+const DEFAULT_BODY_TIMEOUT_MS = 5_000;
 const PAGE_SIZE = 1_000;
 
 const AccountActionSchema = z.discriminatedUnion('action', [
@@ -19,12 +21,14 @@ const corsHeaders = {
 };
 
 export interface AccountDataRepository {
+  beginAccountDeletion(userId: string): Promise<void>;
   deleteAccount(userId: string): Promise<void>;
   deleteScans(userId: string): Promise<{ deletedObjects: number; deletedRecords: number }>;
 }
 
 export interface ManageAccountDataDependencies {
   authenticate(request: Request): Promise<{ userId: string } | null>;
+  bodyTimeoutMs?: number;
   createRepository(): AccountDataRepository;
 }
 
@@ -35,17 +39,21 @@ function jsonResponse(body: unknown, status: number): Response {
   });
 }
 
-async function parseAction(request: Request) {
+async function parseAction(request: Request, timeoutMs: number) {
+  const controller = new AbortController();
+  const deadline = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const body = await readBoundedBody(
       request.body,
       request.headers.get('content-length'),
       MAX_REQUEST_BYTES,
-      new AbortController().signal,
+      controller.signal,
     );
     return AccountActionSchema.safeParse(JSON.parse(body));
   } catch {
     return { success: false } as const;
+  } finally {
+    clearTimeout(deadline);
   }
 }
 
@@ -58,13 +66,19 @@ export function createManageAccountDataHandler(dependencies: ManageAccountDataDe
 
     const authenticated = await dependencies.authenticate(request).catch(() => null);
     if (!authenticated) return jsonResponse({ error: { code: 'AUTH_REQUIRED' } }, 401);
-    const parsed = await parseAction(request);
+    const parsed = await parseAction(request, dependencies.bodyTimeoutMs ?? DEFAULT_BODY_TIMEOUT_MS);
     if (!parsed.success) return jsonResponse({ error: { code: 'INVALID_INPUT' } }, 400);
 
     try {
       const repository = dependencies.createRepository();
+      if (parsed.data.action === 'delete-account') {
+        await repository.beginAccountDeletion(authenticated.userId);
+      }
       const scanResult = await repository.deleteScans(authenticated.userId);
       if (parsed.data.action === 'delete-account') {
+        // Writes are tombstoned before both passes. This final pass catches objects that
+        // committed while the first recursive snapshot was being deleted.
+        await repository.deleteScans(authenticated.userId);
         await repository.deleteAccount(authenticated.userId);
       }
       return jsonResponse(scanResult, 200);
@@ -124,20 +138,26 @@ export class SupabaseAccountDataRepository implements AccountDataRepository {
   }
 
   async listOwnedObjects(userId: string): Promise<string[]> {
-    const paths: string[] = [];
     const bucket = this.client.storage.from('food-scans');
-    for (let offset = 0; ; offset += PAGE_SIZE) {
-      const { data, error } = await bucket.list(userId, {
-        limit: PAGE_SIZE,
+    const objects = await listStorageObjectsRecursively(async (prefix, offset, limit) => {
+      const { data, error } = await bucket.list(prefix, {
+        limit,
         offset,
         sortBy: { column: 'name', order: 'asc' },
       });
-      if (error) throw new Error('STORAGE_LIST_FAILED');
-      for (const object of data) {
-        if (object.id !== null) paths.push(`${userId}/${object.name}`);
-      }
-      if (data.length < PAGE_SIZE) return paths;
-    }
+      return { data: data ?? [], error };
+    }, userId, PAGE_SIZE);
+    return objects.map((object) => object.path);
+  }
+
+  async beginAccountDeletion(userId: string): Promise<void> {
+    const { error } = await this.client.from('account_deletions').upsert(
+      { user_id: userId },
+      { onConflict: 'user_id' },
+    );
+    if (error) throw new Error('ACCOUNT_DELETION_BLOCK_FAILED');
+    const { error: quiescenceError } = await this.client.rpc('await_account_upload_quiescence');
+    if (quiescenceError) throw new Error('ACCOUNT_DELETION_BLOCK_FAILED');
   }
 
   async deleteScans(userId: string): Promise<{ deletedObjects: number; deletedRecords: number }> {

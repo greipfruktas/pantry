@@ -9,7 +9,8 @@ vi.mock('@/src/features/auth/AuthProvider', () => ({
   useAuth: () => ({ user: { id: 'user-1' } }),
 }));
 
-vi.mock('@/src/lib/persisted-drafts', () => ({
+vi.mock('@/src/lib/persisted-drafts', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/src/lib/persisted-drafts')>(),
   clearDraft: vi.fn().mockResolvedValue(undefined),
   loadDraft: vi.fn().mockResolvedValue(null),
   saveDraft: vi.fn().mockResolvedValue(undefined),

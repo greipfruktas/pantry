@@ -1,5 +1,7 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
+import { listStorageObjectsRecursively } from '../_shared/list-storage.ts';
+
 // The one-hour safety margin lets an hourly scheduler uphold the public 24-hour maximum.
 const DEFAULT_RETENTION_MS = 23 * 60 * 60 * 1_000;
 const PAGE_SIZE = 1_000;
@@ -15,7 +17,7 @@ export interface PhotoScanCleanupRecord {
 }
 
 export interface StoredScanObject {
-  createdAt: string;
+  createdAt: string | null;
   path: string;
 }
 
@@ -33,8 +35,8 @@ export interface DeleteExpiredScansDependencies {
   retentionMs?: number;
 }
 
-function timestampBefore(value: string, cutoff: Date): boolean {
-  const timestamp = Date.parse(value);
+function timestampBefore(value: string | null | undefined, cutoff: Date): boolean {
+  const timestamp = Date.parse(value ?? '');
   return Number.isFinite(timestamp) && timestamp < cutoff.getTime();
 }
 
@@ -49,11 +51,14 @@ export async function cleanupExpiredScans(
   const expiredScans = scans.filter((scan) => timestampBefore(scan.createdAt, cutoff));
   const referencedPaths = new Set(scans.map((scan) => scan.storagePath));
   const expiredScanPaths = new Set(expiredScans.map((scan) => scan.storagePath));
+  const currentScanPaths = new Set(
+    scans.filter((scan) => !timestampBefore(scan.createdAt, cutoff)).map((scan) => scan.storagePath),
+  );
   const pathsToRemove = new Set<string>();
 
   for (const object of objects) {
     if (
-      expiredScanPaths.has(object.path) ||
+      (expiredScanPaths.has(object.path) && !currentScanPaths.has(object.path)) ||
       (!referencedPaths.has(object.path) && timestampBefore(object.createdAt, cutoff))
     ) {
       pathsToRemove.add(object.path);
@@ -90,7 +95,7 @@ export function createDeleteExpiredScansHandler(dependencies: DeleteExpiredScans
     }
 
     const retentionMs = dependencies.retentionMs ?? DEFAULT_RETENTION_MS;
-    if (!Number.isFinite(retentionMs) || retentionMs <= 0) {
+    if (!Number.isFinite(retentionMs) || retentionMs <= 0 || retentionMs > DEFAULT_RETENTION_MS) {
       return response({ error: { code: 'CLEANUP_UNAVAILABLE' } }, 503);
     }
     const cutoff = new Date((dependencies.now ?? (() => new Date()))().getTime() - retentionMs);
@@ -132,40 +137,14 @@ export class SupabaseScanCleanupRepository implements ScanCleanupRepository {
 
   async listStorageObjects(): Promise<StoredScanObject[]> {
     const bucket = this.client.storage.from('food-scans');
-    const objects: StoredScanObject[] = [];
-    const folders: string[] = [];
-
-    for (let offset = 0; ; offset += PAGE_SIZE) {
-      const { data, error } = await bucket.list('', {
-        limit: PAGE_SIZE,
+    return await listStorageObjectsRecursively(async (prefix, offset, limit) => {
+      const { data, error } = await bucket.list(prefix, {
+        limit,
         offset,
         sortBy: { column: 'name', order: 'asc' },
       });
-      if (error) throw new Error('STORAGE_LIST_FAILED');
-      for (const item of data) {
-        if (item.id === null) folders.push(item.name);
-        else if (item.created_at) objects.push({ createdAt: item.created_at, path: item.name });
-      }
-      if (data.length < PAGE_SIZE) break;
-    }
-
-    for (const folder of folders) {
-      for (let offset = 0; ; offset += PAGE_SIZE) {
-        const { data, error } = await bucket.list(folder, {
-          limit: PAGE_SIZE,
-          offset,
-          sortBy: { column: 'name', order: 'asc' },
-        });
-        if (error) throw new Error('STORAGE_LIST_FAILED');
-        for (const item of data) {
-          if (item.id !== null && item.created_at) {
-            objects.push({ createdAt: item.created_at, path: `${folder}/${item.name}` });
-          }
-        }
-        if (data.length < PAGE_SIZE) break;
-      }
-    }
-    return objects;
+      return { data: data ?? [], error };
+    }, '', PAGE_SIZE);
   }
 
   async removeScanRecord(id: string): Promise<void> {
