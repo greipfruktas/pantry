@@ -4,6 +4,7 @@ import type { UserRecipe } from '@/src/domain/recipes';
 import { useAuth } from '@/src/features/auth/AuthProvider';
 import {
   getUserRecipe,
+  deleteUserRecipe,
   listFavorites,
   listHistory,
   markCooked,
@@ -138,8 +139,16 @@ export function useRecipeMutations() {
       return refreshLists();
     },
   });
+  const deleteMutation = useMutation({
+    mutationFn: deleteUserRecipe,
+    onSuccess: async (_result, recipeId) => {
+      queryClient.removeQueries({ queryKey: keys.detail(recipeId) });
+      await refreshLists();
+    },
+  });
 
   return {
+    deleteUserRecipe: deleteMutation.mutateAsync,
     markCooked: cookedMutation.mutateAsync,
     recalculateNutrition: async (input: { recipeId: string; version: number }) => {
       const updated = await nutritionMutation.mutateAsync(input);

@@ -13,6 +13,7 @@ import type { UserRecipe } from '@/src/domain/recipes';
 import { clearDraft, loadDraft, saveDraft } from '@/src/lib/persisted-drafts';
 import { useDraftUnmountFlush } from '@/src/lib/use-draft-unmount-flush';
 import { NutritionPanel } from './NutritionPanel';
+import { RecipeSafetyNotice } from './RecipeSafetyNotice';
 import { tokens } from '@/src/theme/tokens';
 import { AppButton } from '@/src/ui/Button';
 import { Screen } from '@/src/ui/Screen';
@@ -28,6 +29,7 @@ interface IngredientDraft {
 }
 
 export interface RecipeEditorProps {
+  onDelete?: () => Promise<void>;
   onFavoriteChange?: (favorite: boolean) => Promise<UserRecipe>;
   onMarkCooked?: () => Promise<UserRecipe>;
   onRecalculateNutrition?: (recipeId: string, version: number) => Promise<UserRecipe>;
@@ -105,6 +107,7 @@ function materialSignature(servings: number, ingredients: IngredientInput[]): st
 }
 
 export function RecipeEditor({
+  onDelete,
   onFavoriteChange,
   onMarkCooked,
   onRecalculateNutrition,
@@ -129,6 +132,9 @@ export function RecipeEditor({
   const [recalculating, setRecalculating] = useState(false);
   const [nutritionRetryNeeded, setNutritionRetryNeeded] = useState(false);
   const [draftReady, setDraftReady] = useState(!ownerId);
+  const [dirty, setDirty] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const draftRevisionRef = useRef(0);
   const savingRef = useRef(false);
   const conflictButtonRef = useRef<View>(null);
@@ -158,6 +164,7 @@ export function RecipeEditor({
 
   function markDraftChanged() {
     draftRevisionRef.current += 1;
+    setDirty(true);
   }
 
   function replaceDraft(updated: UserRecipe) {
@@ -168,6 +175,7 @@ export function RecipeEditor({
     setSteps(updated.steps);
     setNotes(updated.notes ?? '');
     draftRevisionRef.current = 0;
+    setDirty(false);
   }
 
   useEffect(() => {
@@ -201,6 +209,7 @@ export function RecipeEditor({
       setSteps(stored.steps);
       setNotes(stored.notes);
       draftRevisionRef.current = 1;
+      setDirty(true);
     }).catch(() => undefined).finally(() => {
       if (active) setDraftReady(true);
     });
@@ -342,7 +351,7 @@ export function RecipeEditor({
   }
 
   async function markAsCooked() {
-    if (!draftReady || !onMarkCooked) return;
+    if (!draftReady || dirty || !onMarkCooked) return;
     setMarkingCooked(true);
     setError(null);
     try {
@@ -379,6 +388,7 @@ export function RecipeEditor({
         <AppText accessibilityRole="header" variant="title">Edit recipe</AppText>
         <AppText color="muted">This copy is yours. The generated source and pantry stay unchanged.</AppText>
       </View>
+      <RecipeSafetyNotice ownerId={ownerId} />
 
       {error ? <AppText accessibilityRole="alert">{error}</AppText> : null}
       {conflicted && onReload ? (
@@ -545,7 +555,7 @@ export function RecipeEditor({
         {onMarkCooked ? (
           <AppButton
             accessibilityLabel="Mark cooked"
-            disabled={!draftReady}
+            disabled={!draftReady || dirty}
             loading={markingCooked}
             onPress={() => void markAsCooked()}
           >
@@ -561,6 +571,28 @@ export function RecipeEditor({
           >
             {persisted.isFavorite ? 'Remove from favorites' : 'Add to favorites'}
           </AppButton>
+        ) : null}
+        {onDelete ? (
+          confirmDelete ? (
+            <View>
+              <AppText accessibilityRole="alert">Delete this saved recipe permanently?</AppText>
+              <AppButton
+                accessibilityLabel="Confirm delete recipe"
+                loading={deleting}
+                onPress={() => {
+                  setDeleting(true);
+                  setError(null);
+                  void onDelete().catch(() => setError('We couldn’t delete this recipe. Try again.'))
+                    .finally(() => setDeleting(false));
+                }}
+              >Delete recipe permanently</AppButton>
+              <AppButton accessibilityLabel="Cancel delete recipe" onPress={() => setConfirmDelete(false)}>Cancel</AppButton>
+            </View>
+          ) : (
+            <AppButton accessibilityLabel="Delete recipe" disabled={dirty} onPress={() => setConfirmDelete(true)}>
+              Delete recipe
+            </AppButton>
+          )
         ) : null}
       </View>
     </Screen>

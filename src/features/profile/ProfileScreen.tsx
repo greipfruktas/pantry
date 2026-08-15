@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useState } from 'react';
 
 import { useAuth } from '@/src/features/auth/AuthProvider';
 import { AppButton } from '@/src/ui/Button';
@@ -9,7 +10,9 @@ import { PrivacyControls } from './PrivacyControls';
 import { profileRepository, type ProfileRestrictions } from './profile-repository';
 
 export function ProfileScreen() {
-  const { user } = useAuth();
+  const { signOut, user } = useAuth();
+  const [signingOut, setSigningOut] = useState(false);
+  const [signOutError, setSignOutError] = useState(false);
   const queryClient = useQueryClient();
   const restrictionsQuery = useQuery({
     enabled: Boolean(user),
@@ -69,6 +72,18 @@ export function ProfileScreen() {
         saving={saveRestrictions.isPending}
       />
       <PrivacyControls ownerId={user.id} />
+      <AppButton
+        accessibilityLabel="Sign out"
+        loading={signingOut}
+        onPress={() => {
+          setSignOutError(false);
+          setSigningOut(true);
+          void signOut().catch(() => setSignOutError(true)).finally(() => setSigningOut(false));
+        }}
+      >
+        Sign out
+      </AppButton>
+      {signOutError ? <AppText accessibilityRole="alert">Could not sign out. Try again.</AppText> : null}
     </Screen>
   );
 }

@@ -159,6 +159,10 @@ describe('RecipeDetailScreen', () => {
     fireEvent.press(screen.getByLabelText('Try again'));
 
     await waitFor(() => expect(onSaveGenerated).toHaveBeenCalledTimes(2));
+    expect(onSaveGenerated).toHaveBeenLastCalledWith(expect.objectContaining({
+      ingredients: [expect.objectContaining({ amount: 2.25, name: 'egg' })],
+      servings: 3,
+    }));
     expect(clearDraft).toHaveBeenCalledWith(`generated-recipe:${recipe.id}`, 'owner-1');
   });
 
@@ -366,6 +370,32 @@ describe('RecipeDetailScreen', () => {
     expect(await screen.findByText('Incomplete')).toBeTruthy();
     expect(screen.getByText('Unmatched: mystery leaf')).toBeTruthy();
     expect(screen.queryByText(/Calories:/u)).toBeNull();
+  });
+
+  it('labels partial nutrition from matched ingredients as incomplete', async () => {
+    const recipe = recipeFixture({
+      ingredients: [
+        { amount: 1, name: 'egg', unit: 'each' },
+        { amount: 1, name: 'mystery leaf', unit: 'handful' },
+      ],
+      nutrition: {
+        status: 'incomplete',
+        totals: { calories: 120, protein: 8, carbohydrates: 4, fat: 7 },
+        perServing: { calories: 60, protein: 4, carbohydrates: 2, fat: 3.5 },
+        unmatched: [1],
+      },
+    });
+    const screen = render(
+      <RecipeDetailScreen
+        calculateNutrition={vi.fn()}
+        loadRecipe={async () => recipe}
+        recipeId="11111111-1111-4111-8111-111111111111"
+      />,
+    );
+
+    expect(await screen.findByText('Partial values from matched ingredients only.')).toBeTruthy();
+    expect(screen.getByText('Unmatched: mystery leaf')).toBeTruthy();
+    expect(screen.getByText('Calories: 60 per serving · 120 full recipe')).toBeTruthy();
   });
 
   it('requires explicit confirmation even when generated amount and unit are valid', async () => {

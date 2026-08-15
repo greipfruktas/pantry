@@ -14,8 +14,8 @@ function GeneratedRecipeRoute({ recipeId }: { recipeId: string }) {
   const mutations = useRecipeMutations();
   return (
     <RecipeDetailScreen
-      onSaveGenerated={async () => {
-        const recipe = await mutations.saveGeneratedRecipe(recipeId);
+      onSaveGenerated={async (editedRecipe) => {
+        const recipe = await mutations.saveGeneratedRecipe({ generatedRecipeId: recipeId, recipe: editedRecipe });
         router.replace({
           pathname: '/recipe/[id]',
           params: { id: recipe.id, saved: '1' },
@@ -49,6 +49,10 @@ export function SavedRecipeRoute({ recipeId }: { recipeId: string }) {
 
   return (
     <RecipeEditor
+      onDelete={async () => {
+        await mutations.deleteUserRecipe(recipeId);
+        router.replace('/recipes');
+      }}
       onFavoriteChange={(favorite) => mutations.setFavorite({ favorite, recipeId })}
       onMarkCooked={() => mutations.markCooked(recipeId)}
       onRecalculateNutrition={(_, version) => mutations.recalculateNutrition({ recipeId, version })}

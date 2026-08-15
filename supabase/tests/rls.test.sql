@@ -76,7 +76,7 @@ grant execute on function tests.get_supabase_uid(text) to authenticated;
 
 begin;
 
-select plan(17);
+select plan(19);
 
 select tests.create_supabase_user('owner');
 select tests.create_supabase_user('other');
@@ -172,6 +172,20 @@ select lives_ok(
     tests.get_supabase_uid('owner')::text || '/before-deletion.jpg'
   ),
   'an active account can upload an owner-prefixed scan object'
+);
+
+select throws_ok(
+  $$ insert into public.generation_requests(ingredients, servings) values ('[]', 2) $$,
+  '42501',
+  null,
+  'authenticated clients cannot bypass generation reservation with a direct request insert'
+);
+
+select throws_ok(
+  $$ insert into public.generated_recipes(generation_request_id, recipe) values (gen_random_uuid(), '{}') $$,
+  '42501',
+  null,
+  'authenticated clients cannot persist unvalidated generated recipes directly'
 );
 
 reset role;

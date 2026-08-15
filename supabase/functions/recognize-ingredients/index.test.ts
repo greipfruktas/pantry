@@ -62,6 +62,7 @@ function handler(options: {
       ? null
       : { client: {}, userId: USER_ID },
     createRepository: () => selectedRepository,
+    createQuota: () => ({ reserve: async () => true }),
     provider: options.provider ?? provider(),
     timeoutMs: options.timeoutMs,
   });
@@ -97,6 +98,7 @@ testCase('passes the handler deadline into authentication so its transport is ca
       }, { once: true });
     }),
     createRepository: () => repository(),
+    createQuota: () => ({ reserve: async () => true }),
     provider: provider(),
     timeoutMs: 5,
   });
@@ -106,6 +108,23 @@ testCase('passes the handler deadline into authentication so its transport is ca
   assert.equal(response.status, 503);
   assert.equal(await errorCode(response), 'PROVIDER_UNAVAILABLE');
   assert.equal(authenticationAborted, true);
+});
+
+testCase('reserves the per-user photo quota before storage or provider work', async () => {
+  let providerCalled = false;
+  let scanCreated = false;
+  const handle = createRecognizeIngredientsHandler({
+    authenticate: async () => ({ client: {}, userId: USER_ID }),
+    createQuota: () => ({ reserve: async () => false }),
+    createRepository: () => repository({ createScan: async () => { scanCreated = true; return { scanId: SCAN_ID }; } }),
+    provider: { recognize: async () => { providerCalled = true; return { candidates: [] }; } },
+  });
+
+  const response = await handle(request());
+  assert.equal(response.status, 429);
+  assert.equal(await errorCode(response), 'RATE_LIMITED');
+  assert.equal(scanCreated, false);
+  assert.equal(providerCalled, false);
 });
 
 testCase('rejects paths outside the authenticated owner folder before storage access', async () => {

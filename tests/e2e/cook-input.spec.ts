@@ -77,3 +77,28 @@ test('durably saves an edit before an immediate hard reload', async ({ page }) =
 
   await expect(page.getByRole('button', { name: 'Remove Egg' })).toBeVisible();
 });
+
+test('does not restore owner A draft after switching the persisted session to owner B', async ({ page }) => {
+  await page.getByLabel('Add ingredient').fill('Secret saffron');
+  await page.getByRole('button', { name: 'Add Secret saffron' }).click();
+  await page.route('**/rest/v1/allergy_exclusions**', (route) => route.fulfill({ json: [], status: 200 }));
+  await page.route('**/rest/v1/dietary_preferences**', (route) => route.fulfill({ json: [], status: 200 }));
+  await page.route('**/auth/v1/logout**', (route) => route.fulfill({ status: 204 }));
+  await page.goto('/profile');
+  await page.getByRole('button', { name: 'Sign out' }).click();
+  await expect(page.getByText('Welcome back')).toBeVisible();
+  await page.waitForFunction(() => window.localStorage.getItem('sb-127-auth-token') === null);
+  const ownerBSession = { ...session, access_token: 'owner-b-token', refresh_token: 'owner-b-refresh', user: {
+    ...session.user, email: 'owner-b@example.com', id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+  } };
+  await page.route('**/auth/v1/token?grant_type=password', (route) => route.fulfill({ json: ownerBSession, status: 200 }));
+  await page.unroute('**/rest/v1/pantry_items**');
+  await page.route('**/rest/v1/pantry_items**', (route) => route.fulfill({
+    contentType: 'application/json', headers: { 'content-range': '*/0' }, json: [], status: 200,
+  }));
+  await page.getByLabel('Email').fill('owner-b@example.com');
+  await page.getByRole('textbox', { name: 'Password', exact: true }).fill('password-123');
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await expect(page.getByRole('heading', { name: 'What can we cook?' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Remove Secret saffron' })).toHaveCount(0);
+});

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { supabase } from '@/src/lib/supabase';
-import { deleteAccountData, deleteStoredScans, PrivacyApiError } from './privacy-api';
+import { deleteAccountData, deleteStoredScans, exportAccountData, PrivacyApiError } from './privacy-api';
 import { takeAccountDeletionNotice } from './account-deletion-notice';
 
 const drafts = vi.hoisted(() => ({ clearAllDrafts: vi.fn() }));
@@ -12,6 +12,7 @@ vi.mock('@/src/lib/supabase', () => ({
   supabase: {
     auth: { signOut: vi.fn() },
     functions: { invoke: vi.fn() },
+    rpc: vi.fn(),
   },
 }));
 
@@ -37,6 +38,12 @@ describe('privacy API', () => {
       body: { action: 'delete-scans' },
       signal: expect.any(AbortSignal),
     }));
+  });
+
+  it('exports data through an owner-derived RPC with no client owner argument', async () => {
+    vi.mocked(supabase.rpc).mockResolvedValue({ data: { pantry: [], recipes: [] }, error: null } as never);
+    await expect(exportAccountData()).resolves.toEqual({ pantry: [], recipes: [] });
+    expect(supabase.rpc).toHaveBeenCalledWith('export_account_data', {});
   });
 
   it('requires explicit confirmation, then clears local data after remote deletion succeeds', async () => {
@@ -209,6 +216,23 @@ describe('privacy API', () => {
     await vi.advanceTimersByTimeAsync(30_000);
 
     await expect(deletion).resolves.toEqual({
+      draftsCleared: true,
+      remoteConfirmed: false,
+      sessionCleared: true,
+    });
+    expect(drafts.clearAllDrafts).toHaveBeenCalledWith('owner-1', { preventFutureWrites: true });
+    expect(supabase.auth.signOut).toHaveBeenCalledWith({ scope: 'local' });
+  });
+
+  it('retires local data when Functions resolves a fetch error after account deletion may have completed', async () => {
+    vi.mocked(supabase.functions.invoke).mockResolvedValue({
+      data: null,
+      error: Object.assign(new Error('Failed to send a request to the Edge Function'), {
+        name: 'FunctionsFetchError',
+      }) as never,
+    });
+
+    await expect(deleteAccountData('DELETE', 'owner-1')).resolves.toEqual({
       draftsCleared: true,
       remoteConfirmed: false,
       sessionCleared: true,

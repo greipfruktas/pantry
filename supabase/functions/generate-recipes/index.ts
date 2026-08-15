@@ -1,4 +1,4 @@
-import type { SupabaseClient } from '@supabase/supabase-js';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
 
 import {
@@ -68,7 +68,11 @@ interface DietaryRow {
 }
 
 export class SupabaseGenerationRepository implements GenerationRepository {
-  constructor(private readonly client: SupabaseClient) {}
+  constructor(
+    private readonly client: SupabaseClient,
+    private readonly trustedClient: SupabaseClient = client,
+    private readonly userId?: string,
+  ) {}
 
   async loadRestrictions(): Promise<StoredRestrictions> {
     const [allergyResult, dietaryResult] = await Promise.all([
@@ -106,7 +110,7 @@ export class SupabaseGenerationRepository implements GenerationRepository {
   }
 
   async persistRecipes(requestId: string, recipes: GeneratedRecipe[]): Promise<GeneratedRecipe[]> {
-    const recipesResult = await this.client.from('generated_recipes').insert(
+    const recipesResult = await this.trustedClient.from('generated_recipes').insert(
       recipes.map((recipe, correlationIndex) => ({
         estimate_metadata: {
           correlation_index: correlationIndex,
@@ -115,6 +119,7 @@ export class SupabaseGenerationRepository implements GenerationRepository {
         },
         generation_request_id: requestId,
         recipe,
+        ...(this.userId ? { user_id: this.userId } : {}),
       })),
     ).select('id, estimate_metadata');
     if (recipesResult.error) throw new Error('RECIPE_PERSIST_FAILED');
@@ -257,9 +262,23 @@ const productionProvider: RecipeProvider = {
   generate: async (request) => await createRecipeAiProviderFromEnvironment().generate(request),
 };
 
+function trustedClient(): SupabaseClient {
+  const runtime = (globalThis as typeof globalThis & { Deno?: { env?: { get(name: string): string | undefined } } }).Deno;
+  const url = runtime?.env?.get('SUPABASE_URL')
+    ?? (typeof process !== 'undefined' ? process.env.SUPABASE_URL : undefined);
+  const key = runtime?.env?.get('SUPABASE_SERVICE_ROLE_KEY')
+    ?? (typeof process !== 'undefined' ? process.env.SUPABASE_SERVICE_ROLE_KEY : undefined);
+  if (!url || !key) throw new Error('Missing trusted generation persistence configuration');
+  return createClient(url, key, { auth: { autoRefreshToken: false, persistSession: false } });
+}
+
 const productionHandler = createGenerateRecipesHandler({
   authenticate: authenticateRequest,
-  createRepository: (context) => new SupabaseGenerationRepository(context.client as SupabaseClient),
+  createRepository: (context) => new SupabaseGenerationRepository(
+    context.client as SupabaseClient,
+    trustedClient(),
+    context.userId,
+  ),
   provider: productionProvider,
 });
 

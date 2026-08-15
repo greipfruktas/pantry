@@ -152,9 +152,10 @@ test('signs in, generates, saves, edits, recalculates, cooks, favorites, and rel
     const rpc = new URL(route.request().url()).pathname.split('/').pop();
     const body = route.request().postDataJSON() as Record<string, unknown>;
 
-    if (rpc === 'save_generated_recipe') {
+    if (rpc === 'save_generated_recipe_snapshot') {
       events.push('rpc:save');
       expect(body.generated_recipe_id).toBe(generatedId);
+      expect(body.edited_recipe).toMatchObject({ title: generated.title });
     } else if (rpc === 'update_user_recipe') {
       events.push('rpc:update');
       expect(body.expected_version).toBe(personal.version);

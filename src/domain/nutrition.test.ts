@@ -46,6 +46,18 @@ describe('calculateNutrition', () => {
     });
   });
 
+  it('returns incomplete partial totals from matched lines only', () => {
+    expect(calculateNutrition([
+      { grams: 100, nutrients: { calories: 200, protein: 10, carbohydrates: 20, fat: 5 } },
+      { grams: 50, nutrients: null },
+    ], 2)).toEqual({
+      status: 'incomplete',
+      totals: { calories: 200, protein: 10, carbohydrates: 20, fat: 5 },
+      perServing: { calories: 100, protein: 5, carbohydrates: 10, fat: 2.5 },
+      unmatched: [1],
+    });
+  });
+
   it('calculates decimal totals and per-serving values without rounding', () => {
     expect(calculateNutrition([
       {
@@ -70,7 +82,10 @@ describe('calculateNutrition', () => {
       { grams: 10, nutrients: { calories: 10, protein: 1, carbohydrates: 2, fat: 0 } },
       { grams: 20, nutrients: null },
     ], 2)).toEqual({
-      status: 'incomplete', totals: null, perServing: null, unmatched: [0, 2],
+      status: 'incomplete',
+      totals: { calories: 1, protein: 0.1, carbohydrates: 0.2, fat: 0 },
+      perServing: { calories: 0.5, protein: 0.05, carbohydrates: 0.1, fat: 0 },
+      unmatched: [0, 2],
     });
   });
 

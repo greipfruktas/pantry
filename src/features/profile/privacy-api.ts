@@ -31,6 +31,16 @@ export interface AccountDeletionResult {
 
 class AmbiguousDeletionError extends Error {}
 
+function isAmbiguousDeletionTransport(error: unknown): boolean {
+  const value = error as { name?: unknown; message?: unknown } | null;
+  const name = typeof value?.name === 'string' ? value.name.toLowerCase() : '';
+  const message = typeof value?.message === 'string' ? value.message.toLowerCase() : '';
+  return name === 'functionsfetcherror'
+    || message.includes('failed to send a request to the edge function')
+    || message.includes('failed to fetch')
+    || message.includes('network request failed');
+}
+
 function parsedErrorCode(data: unknown): PrivacyErrorCode | null {
   const parsed = PrivacyErrorCodeSchema.safeParse(
     (data as { error?: { code?: unknown } } | null)?.error?.code,
@@ -161,7 +171,12 @@ async function invoke(action: { action: 'delete-scans' } | {
     throw new PrivacyApiError('DELETE_FAILED');
   }
   const { data, error } = result;
-  if (error) throw new PrivacyApiError(await errorCode(error, data));
+  if (error) {
+    if (action.action === 'delete-account' && isAmbiguousDeletionTransport(error)) {
+      throw new AmbiguousDeletionError();
+    }
+    throw new PrivacyApiError(await errorCode(error, data));
+  }
   const parsed = DeleteResultSchema.safeParse(data);
   if (!parsed.success) throw new PrivacyApiError('DELETE_FAILED');
   return parsed.data;
@@ -169,6 +184,12 @@ async function invoke(action: { action: 'delete-scans' } | {
 
 export async function deleteStoredScans() {
   return await invoke({ action: 'delete-scans' });
+}
+
+export async function exportAccountData(): Promise<unknown> {
+  const { data, error } = await supabase.rpc('export_account_data', {});
+  if (error || !data) throw new PrivacyApiError('DELETE_FAILED');
+  return data;
 }
 
 export async function deleteAccountData(

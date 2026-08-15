@@ -28,6 +28,7 @@ vi.mock('@/src/features/auth/AuthProvider', () => ({
   useAuth: () => ({ user: { id: 'user-1' } }),
 }));
 vi.mock('@/src/features/recipes/recipe-repository', () => ({
+  deleteUserRecipe: vi.fn(),
   getUserRecipe: vi.fn(),
   listFavorites: vi.fn(),
   listHistory: vi.fn(),

@@ -4,6 +4,7 @@ import { recipeFixture } from '@/src/domain/test-fixtures';
 import type { UserRecipe } from '@/src/domain/recipes';
 import { supabase } from '@/src/lib/supabase';
 import {
+  deleteUserRecipe,
   listFavorites,
   listHistory,
   markCooked,
@@ -36,10 +37,18 @@ describe('recipe repository', () => {
     const saved = savedRecipe();
     vi.mocked(supabase.rpc).mockResolvedValue({ data: saved, error: null } as never);
 
-    await expect(saveGeneratedRecipe(saved.sourceGeneratedRecipeId!)).resolves.toEqual(saved);
-    expect(supabase.rpc).toHaveBeenCalledWith('save_generated_recipe', {
+    const edited = recipeFixture({ id: saved.sourceGeneratedRecipeId! });
+    await expect(saveGeneratedRecipe({ generatedRecipeId: saved.sourceGeneratedRecipeId!, recipe: edited })).resolves.toEqual(saved);
+    expect(supabase.rpc).toHaveBeenCalledWith('save_generated_recipe_snapshot', {
+      edited_recipe: edited,
       generated_recipe_id: saved.sourceGeneratedRecipeId,
     });
+  });
+
+  it('deletes a saved recipe through its owner-derived RPC', async () => {
+    vi.mocked(supabase.rpc).mockResolvedValue({ data: true, error: null } as never);
+    await expect(deleteUserRecipe('saved-1')).resolves.toBeUndefined();
+    expect(supabase.rpc).toHaveBeenCalledWith('delete_user_recipe', { recipe_id: 'saved-1' });
   });
 
   it('sends an editable snapshot with the expected version and returns the incremented version', async () => {

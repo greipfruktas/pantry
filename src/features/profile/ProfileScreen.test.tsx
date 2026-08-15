@@ -5,8 +5,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProfileScreen } from './ProfileScreen';
 import { profileRepository } from './profile-repository';
 
+const auth = vi.hoisted(() => ({ signOut: vi.fn() }));
 vi.mock('@/src/features/auth/AuthProvider', () => ({
-  useAuth: () => ({ user: { id: 'user-1' } }),
+  useAuth: () => ({ signOut: auth.signOut, user: { id: 'user-1' } }),
 }));
 
 vi.mock('@/src/lib/persisted-drafts', async (importOriginal) => ({
@@ -54,8 +55,19 @@ function renderProfile() {
 describe('ProfileScreen', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    auth.signOut.mockResolvedValue(undefined);
     vi.mocked(profileRepository.getRestrictions).mockResolvedValue({ allergens: [], dietaryPreferences: [] });
     vi.mocked(profileRepository.saveRestrictions).mockResolvedValue({ allergens: [], dietaryPreferences: [] });
+  });
+
+  it('shows pending and retryable error state while signing out', async () => {
+    auth.signOut.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(undefined);
+    renderProfile();
+    await waitFor(() => expect(screen.getByLabelText('Sign out')).toBeTruthy());
+    fireEvent.press(screen.getByLabelText('Sign out'));
+    expect(await screen.findByText('Could not sign out. Try again.')).toBeTruthy();
+    fireEvent.press(screen.getByLabelText('Sign out'));
+    await waitFor(() => expect(auth.signOut).toHaveBeenCalledTimes(2));
   });
 
   it('does not offer a per-request override for an allergy', async () => {

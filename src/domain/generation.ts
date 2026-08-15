@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
+import { ingredientMatchesAllergen } from './allergens.ts';
 import { isImplicitWater, normalizeIngredientName } from './ingredients.ts';
-import { normalizedAllergens } from './profile.ts';
 import { GeneratedRecipeSchema, type GeneratedRecipe } from './recipes.ts';
 
 export const GenerationRequestSchema = z.object({
@@ -18,7 +18,6 @@ export function validateRecipeCandidate(candidate: unknown, request: GenerationR
   const parsedRequest = GenerationRequestSchema.parse(request);
   const recipe = GeneratedRecipeSchema.parse(candidate);
   const available = new Set(parsedRequest.available.map(normalizeIngredientName));
-  const allergens = normalizedAllergens(parsedRequest.allergens);
 
   if (recipe.servings !== parsedRequest.requestedServings) {
     throw new Error(`SERVINGS_MISMATCH:${recipe.servings}`);
@@ -26,7 +25,7 @@ export function validateRecipeCandidate(candidate: unknown, request: GenerationR
 
   for (const ingredient of recipe.ingredients) {
     const normalizedName = normalizeIngredientName(ingredient.name);
-    if (allergens.has(normalizedName)) {
+    if (parsedRequest.allergens.some((allergen) => ingredientMatchesAllergen(normalizedName, allergen))) {
       throw new Error(`ALLERGEN:${normalizedName}`);
     }
 

@@ -19,6 +19,7 @@ const USER_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 function repository(events: string[]): AccountDataRepository {
   return {
     beginAccountDeletion: async (userId) => { events.push(`block:${userId}`); },
+    clearCleanupFailures: async (userId) => { events.push(`failures:${userId}`); },
     deleteAccount: async (userId) => { events.push(`account:${userId}`); },
     deleteScans: async (userId) => {
       events.push(`scans:${userId}`);
@@ -72,6 +73,7 @@ testCase('blocks uploads before removing scans and the database-backed account',
     `block:${USER_ID}`,
     `scans:${USER_ID}`,
     `scans:${USER_ID}`,
+    `failures:${USER_ID}`,
     `account:${USER_ID}`,
   ]);
 });

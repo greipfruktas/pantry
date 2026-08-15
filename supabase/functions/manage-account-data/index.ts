@@ -21,6 +21,7 @@ const corsHeaders = {
 
 export interface AccountDataRepository {
   beginAccountDeletion(userId: string): Promise<void>;
+  clearCleanupFailures(userId: string): Promise<void>;
   deleteAccount(userId: string): Promise<void>;
   deleteScans(userId: string): Promise<{ deletedObjects: number; deletedRecords: number }>;
 }
@@ -78,6 +79,7 @@ export function createManageAccountDataHandler(dependencies: ManageAccountDataDe
         // Writes are tombstoned before both passes. This final pass catches objects that
         // committed while the first recursive snapshot was being deleted.
         await repository.deleteScans(authenticated.userId);
+        await repository.clearCleanupFailures(authenticated.userId);
         await repository.deleteAccount(authenticated.userId);
       }
       return jsonResponse(scanResult, 200);
@@ -169,6 +171,12 @@ export class SupabaseAccountDataRepository implements AccountDataRepository {
 
   async deleteScans(userId: string): Promise<{ deletedObjects: number; deletedRecords: number }> {
     return await deleteOwnedScans(this, userId);
+  }
+
+  async clearCleanupFailures(userId: string): Promise<void> {
+    const { error } = await this.client.from('photo_scan_cleanup_failures').delete()
+      .like('path', `${userId}/%`);
+    if (error) throw new Error('CLEANUP_FAILURE_DELETE_FAILED');
   }
 
   async removeOwnedObject(path: string): Promise<void> {

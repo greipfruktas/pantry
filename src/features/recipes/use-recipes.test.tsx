@@ -12,6 +12,7 @@ vi.mock('@/src/features/auth/AuthProvider', () => ({
   useAuth: () => ({ user: { id: 'user-1' } }),
 }));
 vi.mock('./recipe-repository', () => ({
+  deleteUserRecipe: vi.fn(),
   getUserRecipe: vi.fn(),
   listFavorites: vi.fn(),
   listHistory: vi.fn(),
@@ -76,7 +77,7 @@ describe('recipe query hooks', () => {
 
     let save!: Promise<UserRecipe>;
     act(() => {
-      save = result.current.saveGeneratedRecipe('generated-1');
+      save = result.current.saveGeneratedRecipe({ generatedRecipeId: 'generated-1', recipe: recipeFixture() });
     });
     await waitFor(() => expect(result.current.saving).toBe(true));
     await act(async () => {

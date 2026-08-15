@@ -43,19 +43,27 @@ export function NutritionPanel({ ingredients, nutrition, updating = false }: Nut
         </View>
       </View>
       {updating ? <AppText color="muted">Updating nutrition…</AppText> : null}
-      {nutrition.status === 'incomplete' ? (
+      {nutrition.status === 'incomplete' && nutrition.totals === null ? (
         <>
           <AppText color="muted">No complete nutrient total is available.</AppText>
           {unmatchedNames.length > 0
             ? <AppText>Unmatched: {unmatchedNames.join(', ')}</AppText>
             : <AppText color="muted">Add quantities to calculate nutrition.</AppText>}
         </>
-      ) : nutrientRows.map(({ key, label, unit }) => (
-        <AppText key={key}>
-          {label}: {displayNumber(nutrition.perServing[key])}{unit} per serving ·{' '}
-          {displayNumber(nutrition.totals[key])}{unit} full recipe
-        </AppText>
-      ))}
+      ) : (
+        <>
+          {nutrition.status === 'incomplete'
+            ? <AppText color="muted">Partial values from matched ingredients only.</AppText>
+            : null}
+          {nutrientRows.map(({ key, label, unit }) => (
+            <AppText key={key}>
+              {label}: {displayNumber(nutrition.perServing![key])}{unit} per serving ·{' '}
+              {displayNumber(nutrition.totals![key])}{unit} full recipe
+            </AppText>
+          ))}
+          {unmatchedNames.length > 0 ? <AppText>Unmatched: {unmatchedNames.join(', ')}</AppText> : null}
+        </>
+      )}
     </View>
   );
 }

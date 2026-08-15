@@ -90,6 +90,21 @@ testCase('rejects provider output containing a blocked stored allergen before pe
   assert.equal(await generatedRecipeCount(), 0);
 });
 
+testCase('rejects compound and aliased stored allergens before persistence', async () => {
+  for (const [allergen, ingredient] of [
+    ['peanut', 'peanut butter'], ['milk', 'whole milk'], ['wheat', 'bread'], ['tree nuts', 'almond granola'],
+  ]) {
+    const response = await invokeGenerate({ allergens: [allergen], available: [ingredient] }, providerReturningOutput({
+      recipes: Array.from({ length: 3 }, (_, index) => recipeFixture({
+        id: `unsafe-${index}`,
+        ingredients: [ingredient],
+      })),
+    }));
+    assert.equal(response.status, 422);
+    assert.equal(await errorCode(response), 'UNSAFE_RECIPE');
+  }
+});
+
 testCase('client allergy data cannot remove a stored strict exclusion', async () => {
   const response = await invokeGenerate(
     { available: ['peanut'] },

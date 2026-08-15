@@ -13,7 +13,7 @@ import { tokens } from '@/src/theme/tokens';
 import { AppButton } from '@/src/ui/Button';
 import { ErrorState } from '@/src/ui/ErrorState';
 import { AppText } from '@/src/ui/Text';
-import { deleteAccountData, deleteStoredScans } from './privacy-api';
+import { deleteAccountData, deleteStoredScans, exportAccountData } from './privacy-api';
 
 function restoreFocus(target: ViewInstance | null) {
   const focusable = target as ViewInstance & { focus?: () => void };
@@ -33,7 +33,7 @@ export function PrivacyControls({ ownerId }: { ownerId: string }) {
   const [confirmPhotos, setConfirmPhotos] = useState(false);
   const [confirmAccount, setConfirmAccount] = useState(false);
   const [confirmation, setConfirmation] = useState('');
-  const [pending, setPending] = useState<'account' | 'photos' | null>(null);
+  const [pending, setPending] = useState<'account' | 'export' | 'photos' | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [status, setStatus] = useState<string | null>(null);
   const [retry, setRetry] = useState<(() => void) | null>(null);
@@ -53,6 +53,31 @@ export function PrivacyControls({ ownerId }: { ownerId: string }) {
       restoreFocus(photoTrigger.current);
     } catch (deleteError) {
       setError(deleteError);
+    } finally {
+      setPending(null);
+    }
+  }
+
+  async function downloadExport() {
+    setPending('export');
+    setError(null);
+    try {
+      const data = await exportAccountData();
+      const json = JSON.stringify(data, null, 2);
+      if (Platform.OS === 'web' && typeof document !== 'undefined') {
+        const anchor = document.createElement('a');
+        anchor.href = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
+        anchor.download = 'pantry-recipe-account-data.json';
+        anchor.click();
+        URL.revokeObjectURL(anchor.href);
+      } else {
+        const { Share } = await import('react-native');
+        await Share.share({ message: json, title: 'Pantry Recipe account data' });
+      }
+      setStatus('Account data export ready.');
+    } catch (exportError) {
+      setError(exportError);
+      setRetry(() => () => void downloadExport());
     } finally {
       setPending(null);
     }
@@ -87,6 +112,9 @@ export function PrivacyControls({ ownerId }: { ownerId: string }) {
       <AppText color="muted">
         Camera access is requested only after you choose Take a photo. Uploaded food photos are private and retained for at most 24 hours.
       </AppText>
+      <AppButton accessibilityLabel="Export account data" loading={pending === 'export'} onPress={() => void downloadExport()}>
+        Export account data
+      </AppButton>
       <AppButton
         accessibilityLabel="Delete stored photos"
         disabled={pending !== null}

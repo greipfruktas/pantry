@@ -6,6 +6,7 @@ import { normalizeIngredientName } from '@/src/domain/ingredients';
 import type { GeneratedRecipe } from '@/src/domain/recipes';
 import { useAuth } from '@/src/features/auth/AuthProvider';
 import { usePantry } from '@/src/features/pantry/use-pantry';
+import type { ProfileRestrictions } from '@/src/features/profile/profile-repository';
 import { PhotoInput } from '@/src/features/photo/PhotoInput';
 import { clearDraft, loadDraft, saveDraft } from '@/src/lib/persisted-drafts';
 import { useDraftUnmountFlush } from '@/src/lib/use-draft-unmount-flush';
@@ -75,6 +76,8 @@ export function CookScreen({ generate = defaultGenerate, onSubmit }: CookScreenP
   const [ingredients, setIngredients] = useState<IngredientInput[]>([]);
   const [servings, setServings] = useState('1');
   const [allowOptional, setAllowOptional] = useState(false);
+  const [dietaryOverrideIds, setDietaryOverrideIds] = useState<string[]>([]);
+  const [restrictions, setRestrictions] = useState<ProfileRestrictions>({ allergens: [], dietaryPreferences: [] });
   const [error, setError] = useState<unknown>(null);
   const [lastDraft, setLastDraft] = useState<CookDraft | null>(null);
   const [lastDraftRevision, setLastDraftRevision] = useState(0);
@@ -99,6 +102,7 @@ export function CookScreen({ generate = defaultGenerate, onSubmit }: CookScreenP
       setIngredients(stored.ingredients);
       setServings(String(stored.servings));
       setAllowOptional(stored.allowOptional);
+      setDietaryOverrideIds(stored.dietaryOverrideIds);
     }).catch(() => undefined).finally(() => {
       if (active) setDraftReady(true);
     });
@@ -108,7 +112,17 @@ export function CookScreen({ generate = defaultGenerate, onSubmit }: CookScreenP
   useLayoutEffect(() => {
     if (!draftReady || !user || draftRevision.current === 0) return;
     void saveDraft('cook', currentDraft(), user.id).catch(() => undefined);
-  }, [allowOptional, draftReady, ingredients, servings, user?.id]);
+  }, [allowOptional, dietaryOverrideIds, draftReady, ingredients, servings, user?.id]);
+
+  useEffect(() => {
+    let active = true;
+    if (user) void import('@/src/features/profile/profile-repository').then(({ profileRepository }) => (
+      profileRepository.getRestrictions(user.id)
+    )).then((value) => {
+      if (active) setRestrictions(value);
+    }).catch(() => undefined);
+    return () => { active = false; };
+  }, [user?.id]);
 
   function currentDraft(): CookDraft {
     const parsedServings = Number.parseInt(servings, 10);
@@ -116,13 +130,13 @@ export function CookScreen({ generate = defaultGenerate, onSubmit }: CookScreenP
       ingredients,
       servings: Number.isFinite(parsedServings) && parsedServings > 0 ? parsedServings : 1,
       allowOptional,
-      dietaryOverrideIds: [],
+      dietaryOverrideIds,
     };
   }
 
   useLayoutEffect(() => {
     latestDraft.current = currentDraft();
-  }, [allowOptional, ingredients, servings]);
+  }, [allowOptional, dietaryOverrideIds, ingredients, servings]);
 
   async function runGeneration(draft: CookDraft, submittedRevision = draftRevision.current) {
     setLastDraft(draft);
@@ -177,10 +191,17 @@ export function CookScreen({ generate = defaultGenerate, onSubmit }: CookScreenP
         }}
       />
       <GenerationSettings
+        allergens={restrictions.allergens}
         allowOptional={allowOptional}
+        dietaryOverrideIds={dietaryOverrideIds}
+        dietaryPreferences={restrictions.dietaryPreferences}
         onAllowOptionalChange={(value) => {
           draftRevision.current += 1;
           setAllowOptional(value);
+        }}
+        onDietaryOverrideChange={(value) => {
+          draftRevision.current += 1;
+          setDietaryOverrideIds(value);
         }}
         onServingsChange={(value) => {
           draftRevision.current += 1;
@@ -207,10 +228,16 @@ export function CookScreen({ generate = defaultGenerate, onSubmit }: CookScreenP
         />
       ) : null}
       {recipes.length > 0 ? (
-        <SuggestionList
-          availableIngredients={(lastDraft ?? currentDraft()).ingredients.map(({ name }) => name)}
-          recipes={recipes}
-        />
+        <>
+          <AppText accessibilityRole="alert" color="muted">
+            Exclusions applied: {restrictions.allergens.length > 0 ? restrictions.allergens.join(', ') : 'none'}.
+            {' '}Always verify packaged-food labels and cross-contamination risks.
+          </AppText>
+          <SuggestionList
+            availableIngredients={(lastDraft ?? currentDraft()).ingredients.map(({ name }) => name)}
+            recipes={recipes}
+          />
+        </>
       ) : null}
       <View style={styles.summary}>
         <AppText variant="label">Pantry</AppText>

@@ -55,8 +55,10 @@ job's logs. Call the cleanup function from a secret-bearing server-side schedule
 
 ## User controls
 
-The Profile screen explains photo retention and provides two explicit controls:
+The Profile screen explains photo retention and provides explicit export, deletion, and sign-out controls:
 
+- **Export account data** downloads/shares an owner-derived JSON snapshot of pantry items,
+  restrictions, and personal recipes. The RPC derives ownership from the authenticated session.
 - **Delete stored photos** requires a separate confirmation and removes the authenticated user's
   scan rows, referenced objects, and orphan objects under that user's Storage prefix.
 - **Delete account** requires the user to type the exact text `DELETE`. The service removes owned
@@ -71,6 +73,8 @@ The Profile screen explains photo retention and provides two explicit controls:
   monitor temporary-upload cleanup. The tombstone intentionally remains after Auth deletion.
   Database ownership and cascades remove the account's pantry, restrictions, generated data,
   personal recipes, history, and favorites.
+- **Sign out** clears the active session without deleting server data. Individual saved recipes
+  also have a separate confirmed delete action whose owner is derived by the server.
 
 Local drafts are normally cleared only after the server confirms account deletion, so a definite
 remote rejection preserves recovery data. If the deletion response is lost or times out, the
@@ -88,7 +92,8 @@ personnel must not trigger it on a user's behalf without an independently verifi
 Recipe, vision, and nutrition provider credentials are server-side secrets. Only bounded,
 validated inputs are sent to those providers. Provider responses are size/time bounded and
 validated before use or persistence. Client-supplied allergy data cannot weaken stored strict
-exclusions. Generated food guidance is informational and does not replace medical advice; users
+exclusions. Major-allergen taxonomy and alias matching covers compound/common packaged-food names;
+the recipe UI still requires label and cross-contamination verification. Generated food guidance is informational and does not replace medical advice; users
 with serious allergies should independently verify ingredients and cross-contamination risks.
 
 ## Deployment audit

@@ -274,6 +274,16 @@ describe('RecipeEditor', () => {
     expect(await screen.findByLabelText('Remove from favorites')).toBeTruthy();
   });
 
+  it('requires dirty edits to be saved before marking the server recipe cooked', () => {
+    const onMarkCooked = vi.fn();
+    render(<RecipeEditor onMarkCooked={onMarkCooked} onSave={vi.fn()} recipe={savedRecipe()} />);
+    fireEvent.changeText(screen.getByLabelText('Recipe title'), 'Unsaved title');
+    const cooked = screen.getByLabelText('Mark cooked');
+    expect(cooked.props.accessibilityState.disabled).toBe(true);
+    fireEvent.press(cooked);
+    expect(onMarkCooked).not.toHaveBeenCalled();
+  });
+
   it('does not replace unsaved fields when a same-version favorite refresh arrives', () => {
     const initial = savedRecipe();
     const view = render(<RecipeEditor onSave={vi.fn()} recipe={initial} />);

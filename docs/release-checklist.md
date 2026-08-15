@@ -70,8 +70,9 @@ toolchain are release-gate prerequisites.
 
 ### Safety and nutrition
 
-- [ ] Store a strict allergen, attempt to omit it from a generation request, and verify unsafe
-  output is blocked. Review the serious-allergy disclaimer.
+- [ ] Store a strict allergen, attempt to omit it from a generation request, and verify exact,
+  compound, alias, and packaged-food forms are blocked (for example peanut butter, whole milk,
+  bread/wheat, and almond/tree nuts). Review the serious-allergy disclaimer.
 - [ ] Confirm ingredient amounts/units before nutrition calculation. Verify estimated, confirmed,
   and incomplete labels, named unmatched ingredients, per-serving/full-recipe totals, decimal
   precision, loading state, and retry after a failed calculation.
@@ -79,7 +80,8 @@ toolchain are release-gate prerequisites.
 ### Saved recipes and synchronization
 
 - [ ] Save a generated recipe, edit title/servings/ingredients/steps/notes, mark it cooked, and
-  favorite it. Verify trusted nutrition is recalculated only for material edits.
+  favorite it. Verify trusted nutrition is recalculated only for material edits. Delete one saved
+  recipe through its confirmation and verify it disappears without affecting another account.
 - [ ] Create a concurrent edit from another session. Verify conflict copy, focus on the conflict
   action, explicit latest-version review, and no silent overwrite.
 - [ ] In two independent devices/sessions for the same account, verify cooking history and favorite
@@ -96,6 +98,9 @@ toolchain are release-gate prerequisites.
 - [ ] Confirm the production Android manifest does not request legacy external-storage permissions.
 
 ### Privacy
+
+- [ ] Export account data and inspect the owner-derived JSON. Sign out, sign into a second account,
+  and verify the first owner's drafts and cached forms do not appear.
 
 - [ ] Seed one current scan, one expired scan, and one expired orphan object. Invoke scheduled
   cleanup twice; verify only expired data is removed and the second run performs zero deletions.

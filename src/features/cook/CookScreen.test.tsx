@@ -37,6 +37,12 @@ vi.mock('@/src/features/pantry/use-pantry', () => ({
   usePantry: () => ({ items: pantry.items, loading: false }),
 }));
 
+vi.mock('@/src/features/profile/profile-repository', () => ({
+  profileRepository: {
+    getRestrictions: vi.fn().mockResolvedValue({ allergens: ['peanut'], dietaryPreferences: ['vegan'] }),
+  },
+}));
+
 vi.mock('react-native', async (importOriginal) => {
   const reactNative = await importOriginal<typeof import('react-native')>();
   return {
@@ -77,6 +83,17 @@ describe('CookScreen', () => {
     expect(screen.getByRole('switch', { name: 'Allow optional ingredients' }).props.accessibilityState)
       .toEqual({ checked: false });
     expect(screen.queryByText('Take a photo')).toBeNull();
+  });
+
+  it('shows strict allergies and persists per-request dietary opt-outs', async () => {
+    const onSubmit = vi.fn();
+    render(<CookScreen onSubmit={onSubmit} />);
+    expect(await screen.findByText('Active allergy exclusions: peanut')).toBeTruthy();
+    fireEvent.press(screen.getByLabelText('Use vegan for this request'));
+    fireEvent.changeText(screen.getByLabelText('Add ingredient'), 'egg');
+    fireEvent.press(screen.getByLabelText('Add egg'));
+    fireEvent.press(screen.getByLabelText('Find recipes'));
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ dietaryOverrideIds: ['vegan'] }));
   });
 
   it('merges only confirmed photo ingredients without replacing existing ingredient details', () => {

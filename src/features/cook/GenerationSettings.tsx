@@ -5,21 +5,49 @@ import { AppText } from '@/src/ui/Text';
 import { SwitchDecoration } from '@/src/ui/SwitchDecoration';
 
 export interface GenerationSettingsProps {
+  allergens?: string[];
   allowOptional: boolean;
+  dietaryOverrideIds?: string[];
+  dietaryPreferences?: string[];
   onAllowOptionalChange: (value: boolean) => void;
+  onDietaryOverrideChange?: (value: string[]) => void;
   onServingsChange: (value: string) => void;
   servings: string;
 }
 
 export function GenerationSettings({
+  allergens = [],
   allowOptional,
+  dietaryOverrideIds = [],
+  dietaryPreferences = [],
   onAllowOptionalChange,
+  onDietaryOverrideChange,
   onServingsChange,
   servings,
 }: GenerationSettingsProps) {
   return (
     <View style={styles.section}>
       <AppText variant="label">Recipe settings</AppText>
+      <AppText color="muted">
+        {allergens.length > 0 ? `Active allergy exclusions: ${allergens.join(', ')}` : 'No allergy exclusions saved.'}
+      </AppText>
+      {dietaryPreferences.map((preference) => {
+        const overridden = dietaryOverrideIds.includes(preference);
+        return (
+          <Pressable
+            accessibilityLabel={`Use ${preference} for this request`}
+            accessibilityRole="checkbox"
+            accessibilityState={{ checked: !overridden }}
+            key={preference}
+            onPress={() => onDietaryOverrideChange?.(overridden
+              ? dietaryOverrideIds.filter((id) => id !== preference)
+              : [...dietaryOverrideIds, preference])}
+            style={styles.preference}
+          >
+            <AppText>{!overridden ? '✓ ' : ''}{preference}</AppText>
+          </Pressable>
+        );
+      })}
       <View style={styles.row}>
         <AppText nativeID="servings-label">Servings</AppText>
         <TextInput
@@ -58,6 +86,7 @@ const styles = StyleSheet.create({
     padding: tokens.spacing.medium,
   },
   row: { alignItems: 'center', flexDirection: 'row', justifyContent: 'space-between' },
+  preference: { justifyContent: 'center', minHeight: 44 },
   servings: {
     borderColor: tokens.colors.controlBorder,
     borderRadius: tokens.radius.small,

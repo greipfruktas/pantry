@@ -19,6 +19,18 @@ describe('validateRecipeCandidate', () => {
       .toThrow('ALLERGEN:peanut');
   });
 
+  it.each([
+    ['peanut', 'peanut butter noodles'],
+    ['milk', 'whole milk'],
+    ['wheat', 'artisan bread'],
+    ['tree nuts', 'almond granola'],
+    ['soy', 'packaged tofu stir-fry'],
+  ])('blocks %s in compound, synonym, and packaged-food names', (allergen, ingredient) => {
+    const request = requestFixture({ available: [ingredient], allergens: [allergen] });
+    expect(() => validateRecipeCandidate(recipeFixture({ ingredients: [ingredient] }), request))
+      .toThrow(`ALLERGEN:${ingredient}`);
+  });
+
   it('rejects a candidate whose servings do not match the request', () => {
     const request = requestFixture({ requestedServings: 2 });
 

@@ -23,7 +23,22 @@ async function readBounded(response: Response): Promise<unknown> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), ERROR_TIMEOUT_MS);
   const reader = response.body?.getReader();
-  if (!reader) return null;
+  if (!reader) {
+    const declared = response.headers.get('content-length');
+    if (declared && Number(declared) > MAX_ERROR_BYTES) return null;
+    try {
+      const text = await Promise.race([
+        response.text(),
+        new Promise<never>((_resolve, reject) => {
+          controller.signal.addEventListener('abort', () => reject(new Error('FUNCTION_ERROR_TIMEOUT')), { once: true });
+        }),
+      ]);
+      if (new TextEncoder().encode(text).byteLength > MAX_ERROR_BYTES) return null;
+      try { return JSON.parse(text); } catch { return null; }
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
   const chunks: Uint8Array[] = [];
   let size = 0;
   const cancel = () => { void reader.cancel().catch(() => undefined); };
@@ -75,6 +90,8 @@ export async function functionErrorCode(error: unknown, data: unknown): Promise<
   }
   if (response.status === 401 || response.status === 403) return 'AUTH_REQUIRED';
   if (response.status === 429) return 'RATE_LIMITED';
+  if (response.status === 422) return 'UNSAFE_RECIPE';
+  if (response.status === 409) return 'RECIPE_CONFLICT';
   if (response.status === 400) return 'INVALID_INPUT';
   return null;
 }

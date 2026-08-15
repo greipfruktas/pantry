@@ -69,7 +69,7 @@ export function PantryScreen() {
               <Pressable
                 accessibilityLabel={`Remove ${item.name}`}
                 accessibilityRole="button"
-                onPress={() => void remove(item.id)}
+                onPress={() => { void remove(item.id).catch(() => undefined); }}
                 style={styles.smallAction}
               >
                 <AppText variant="label">Remove</AppText>

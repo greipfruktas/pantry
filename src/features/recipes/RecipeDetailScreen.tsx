@@ -17,13 +17,14 @@ import {
   type IngredientDraft,
 } from './IngredientConfirmationList';
 import { NutritionPanel } from './NutritionPanel';
+import { RecipeSafetyNotice } from './RecipeSafetyNotice';
 import { ServingControl } from './ServingControl';
 
 export interface RecipeDetailScreenProps {
   calculateNutrition?: (ingredients: IngredientInput[], servings: number) => Promise<NutritionResult>;
   debounceMs?: number;
   loadRecipe?: (recipeId: string) => Promise<GeneratedRecipe>;
-  onSaveGenerated?: () => Promise<void>;
+  onSaveGenerated?: (recipe: GeneratedRecipe) => Promise<void>;
   ownerId?: string;
   recipeId: string;
 }
@@ -143,9 +144,10 @@ function includedIngredients(
     const draft = drafts[index];
     if (!draft?.included) return [];
     const unit = draft.unitText.trim();
+    const editedAmount = parseQuantityText(draft.amountText);
     return [{
       ...ingredient,
-      amount: draft.amount ?? ingredient.amount,
+      amount: editedAmount ?? draft.amount ?? ingredient.amount,
       unit: unit || ingredient.unit,
     }];
   });
@@ -411,7 +413,9 @@ export function RecipeDetailScreen({
           recipeId,
         } satisfies PersistedGeneratedRecipeDraft, ownerId).catch(() => undefined);
       }
-      await onSaveGenerated();
+      const materializedIngredients = recipe ? includedIngredients(recipe.ingredients, drafts) : [];
+      if (!recipe || materializedIngredients.length === 0) throw new Error('INVALID_RECIPE');
+      await onSaveGenerated({ ...recipe, ingredients: materializedIngredients });
       if (draftRevision.current === submittedRevision) {
         draftRevision.current = 0;
         if (ownerId) await clearDraft(draftName, ownerId).catch(() => undefined);
@@ -452,6 +456,7 @@ export function RecipeDetailScreen({
         <AppText accessibilityRole="header" variant="title">{recipe.title}</AppText>
         <AppText color="muted">Estimated time: about {recipe.steps.length * 10} min</AppText>
       </View>
+      <RecipeSafetyNotice ownerId={ownerId} />
 
       {onSaveGenerated ? (
         <AppButton accessibilityLabel="Save recipe" loading={saving} onPress={() => void saveGenerated()}>

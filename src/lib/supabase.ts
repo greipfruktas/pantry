@@ -131,6 +131,8 @@ export interface Database {
     };
     Views: Record<never, never>;
     Functions: {
+      delete_user_recipe: { Args: { recipe_id: string }; Returns: boolean };
+      export_account_data: { Args: Record<never, never>; Returns: Json };
       save_profile_restrictions: {
         Args: { allergens: string[]; dietary_preferences: string[] };
         Returns: ProfileRestrictionsResult;
@@ -153,6 +155,10 @@ export interface Database {
       };
       save_generated_recipe: {
         Args: { generated_recipe_id: string };
+        Returns: RecipeRpcResult;
+      };
+      save_generated_recipe_snapshot: {
+        Args: { edited_recipe: Json; generated_recipe_id: string };
         Returns: RecipeRpcResult;
       };
       set_recipe_favorite: {

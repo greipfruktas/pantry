@@ -1,4 +1,4 @@
-import { UserRecipeSchema, type UserRecipe } from '@/src/domain/recipes';
+import { GeneratedRecipeSchema, UserRecipeSchema, type GeneratedRecipe, type UserRecipe } from '@/src/domain/recipes';
 import { NutritionResultSchema } from '@/src/domain/nutrition';
 import type { Json } from '@/src/lib/supabase';
 import { supabase } from '@/src/lib/supabase';
@@ -74,9 +74,10 @@ export async function getUserRecipe(recipeId: string): Promise<UserRecipe> {
   return parseRecipe(data);
 }
 
-export async function saveGeneratedRecipe(generatedRecipeId: string): Promise<UserRecipe> {
-  const { data, error } = await supabase.rpc('save_generated_recipe', {
-    generated_recipe_id: generatedRecipeId,
+export async function saveGeneratedRecipe(input: { generatedRecipeId: string; recipe: GeneratedRecipe }): Promise<UserRecipe> {
+  const { data, error } = await supabase.rpc('save_generated_recipe_snapshot', {
+    edited_recipe: GeneratedRecipeSchema.parse(input.recipe),
+    generated_recipe_id: input.generatedRecipeId,
   });
   if (error) throwRpcError(error);
   return parseRecipe(data);
@@ -104,6 +105,11 @@ export async function setFavorite(recipeId: string, favorite: boolean): Promise<
   return parseRecipe(data);
 }
 
+export async function deleteUserRecipe(recipeId: string): Promise<void> {
+  const { data, error } = await supabase.rpc('delete_user_recipe', { recipe_id: recipeId });
+  if (error || data !== true) throw error ?? new Error('RECIPE_DELETE_FAILED');
+}
+
 export async function listHistory(): Promise<UserRecipe[]> {
   const { data, error } = await supabase.rpc('list_recipe_history', {});
   if (error) throwRpcError(error);
@@ -118,6 +124,7 @@ export async function listFavorites(): Promise<UserRecipe[]> {
 
 export const recipeRepository = {
   get: getUserRecipe,
+  delete: deleteUserRecipe,
   listFavorites,
   listHistory,
   markCooked,

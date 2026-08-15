@@ -85,7 +85,7 @@ testCase('calculates confirmed totals only from provider matches for quantified 
   assert.deepEqual(matchedNames, ['egg', 'olive oil']);
 });
 
-testCase('returns incomplete provenance and no nutrient values when any provider match is missing', async () => {
+testCase('returns incomplete provenance and partial values from matched ingredients', async () => {
   const response = await handlerWith(providerMatching(async (ingredient) => (
     ingredient.name === 'egg'
       ? {
@@ -106,8 +106,8 @@ testCase('returns incomplete provenance and no nutrient values when any provider
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), {
     status: 'incomplete',
-    totals: null,
-    perServing: null,
+    totals: { calories: 155, protein: 13, carbohydrates: 1.1, fat: 11 },
+    perServing: { calories: 77.5, protein: 6.5, carbohydrates: 0.55, fat: 5.5 },
     unmatched: [1],
   });
 });
@@ -330,7 +330,10 @@ testCase('deduplicates exact canonical lookups while preserving unmatched source
 
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), {
-    status: 'incomplete', totals: null, perServing: null, unmatched: [0, 2],
+    status: 'incomplete',
+    totals: { calories: 10, protein: 0.1, carbohydrates: 0.2, fat: 0.3 },
+    perServing: { calories: 5, protein: 0.05, carbohydrates: 0.1, fat: 0.15 },
+    unmatched: [0, 2],
   });
   assert.deepEqual(reservedCounts, [2]);
   assert.deepEqual(providerNames, ['Egg', 'oil']);

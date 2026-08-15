@@ -64,12 +64,17 @@ export interface RecognitionRepository {
   failScan(scanId: string, signal: AbortSignal): Promise<void>;
 }
 
+export interface RecognitionQuota {
+  reserve(): Promise<boolean>;
+}
+
 export interface RecognizeIngredientsDependencies {
   authenticate(
     request: Request,
     signal: AbortSignal,
   ): Promise<AuthenticatedRecognitionContext | null>;
   createRepository(context: AuthenticatedRecognitionContext): RecognitionRepository;
+  createQuota(context: AuthenticatedRecognitionContext): RecognitionQuota;
   provider: VisionProvider;
   timeoutMs?: number;
 }
@@ -218,6 +223,16 @@ export class SupabaseRecognitionRepository implements RecognitionRepository {
   }
 }
 
+export class SupabaseRecognitionQuota implements RecognitionQuota {
+  constructor(private readonly client: Pick<SupabaseClient, 'rpc'>) {}
+
+  async reserve(): Promise<boolean> {
+    const { data, error } = await this.client.rpc('reserve_photo_recognition');
+    if (error || typeof data !== 'boolean') throw new Error('QUOTA_UNAVAILABLE');
+    return data;
+  }
+}
+
 export function createRecognizeIngredientsHandler(dependencies: RecognizeIngredientsDependencies) {
   return async function handleRecognizeIngredients(request: Request): Promise<Response> {
     if (request.method === 'OPTIONS') return new Response(null, { headers: corsHeaders, status: 204 });
@@ -238,6 +253,9 @@ export function createRecognizeIngredientsHandler(dependencies: RecognizeIngredi
       const { storagePath } = await parseRequest(request, signal);
       if (!isOwnedStoragePath(storagePath, authenticated.userId)) {
         throw new RecognitionFunctionError('INVALID_INPUT');
+      }
+      if (!await withAbort(dependencies.createQuota(authenticated).reserve(), signal)) {
+        throw new RecognitionFunctionError('RATE_LIMITED');
       }
 
       repository = dependencies.createRepository(authenticated);
@@ -309,6 +327,7 @@ const productionProvider: VisionProvider = {
 
 const productionHandler = createRecognizeIngredientsHandler({
   authenticate: authenticateRequest,
+  createQuota: (context) => new SupabaseRecognitionQuota(context.client as SupabaseClient),
   createRepository: (context) => new SupabaseRecognitionRepository(context.client as SupabaseClient),
   provider: productionProvider,
 });

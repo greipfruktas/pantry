@@ -37,8 +37,8 @@ export const NutritionResultSchema = z.discriminatedUnion('status', [
   }).strict(),
   z.object({
     status: z.literal('incomplete'),
-    totals: z.null(),
-    perServing: z.null(),
+    totals: NutrientTotalsSchema.nullable(),
+    perServing: NutrientTotalsSchema.nullable(),
     unmatched: z.array(z.number().int().nonnegative()),
   }).strict(),
 ]);
@@ -155,15 +155,9 @@ export function calculateNutrition(lines: readonly NutritionLine[], servings: nu
     });
   }
 
-  const unmatched = parsedLines.flatMap((line, index) => line.nutrients === null ? [index] : []);
-  if (unmatched.length > 0) {
-    return NutritionResultSchema.parse({
-      status: 'incomplete', totals: null, perServing: null, unmatched,
-    });
-  }
-
   const decimalTotals = Object.fromEntries(nutrientKeys.map((key) => [key, zero()])) as Record<keyof NutrientTotals, Decimal>;
   for (const line of parsedLines) {
+    if (line.nutrients === null) continue;
     const weight = multiply(decimalFrom(line.grams), { coefficient: 1n, scale: 2 });
     for (const key of nutrientKeys) {
       decimalTotals[key] = add(decimalTotals[key], multiply(weight, decimalFrom(line.nutrients![key])));
@@ -175,5 +169,15 @@ export function calculateNutrition(lines: readonly NutritionLine[], servings: nu
     key,
     toNumber(divide(decimalTotals[key], decimalFrom(servings))),
   ])) as NutrientTotals;
+  const unmatched = parsedLines.flatMap((line, index) => line.nutrients === null ? [index] : []);
+  if (unmatched.length > 0) {
+    const hasMatchedLine = parsedLines.some((line) => line.nutrients !== null);
+    return NutritionResultSchema.parse({
+      status: 'incomplete',
+      totals: hasMatchedLine ? totals : null,
+      perServing: hasMatchedLine ? perServing : null,
+      unmatched,
+    });
+  }
   return NutritionResultSchema.parse({ status: 'confirmed', totals, perServing, unmatched: [] });
 }
