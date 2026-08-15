@@ -86,6 +86,7 @@ export function CookScreen({ generate = defaultGenerate, onSubmit }: CookScreenP
   const [submitting, setSubmitting] = useState(false);
   const [draftReady, setDraftReady] = useState(false);
   const draftRevision = useRef(0);
+  const restrictionLoadGeneration = useRef(0);
   const latestDraft = useRef<CookDraft>({
     allowOptional: false,
     dietaryOverrideIds: [],
@@ -116,17 +117,22 @@ export function CookScreen({ generate = defaultGenerate, onSubmit }: CookScreenP
   }, [allowOptional, dietaryOverrideIds, draftReady, ingredients, servings, user?.id]);
 
   function loadRestrictions(ownerId: string) {
+    const generation = ++restrictionLoadGeneration.current;
     setRestrictionsState('loading');
     return import('@/src/features/profile/profile-repository').then(({ profileRepository }) => (
       profileRepository.getRestrictions(ownerId)
     )).then((value) => {
+      if (generation !== restrictionLoadGeneration.current) return;
       setRestrictions(value);
       setRestrictionsState('ready');
-    }).catch(() => setRestrictionsState('error'));
+    }).catch(() => {
+      if (generation === restrictionLoadGeneration.current) setRestrictionsState('error');
+    });
   }
 
   useEffect(() => {
     if (user) void loadRestrictions(user.id);
+    return () => { restrictionLoadGeneration.current += 1; };
   }, [user?.id]);
 
   function currentDraft(): CookDraft {

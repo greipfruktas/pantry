@@ -25,8 +25,10 @@ const drafts = vi.hoisted(() => ({
   saveDraft: vi.fn(),
 }));
 
+const authState = vi.hoisted(() => ({ userId: 'user-1' }));
+
 vi.mock('@/src/features/auth/AuthProvider', () => ({
-  useAuth: () => ({ user: { id: 'user-1' } }),
+  useAuth: () => ({ user: { id: authState.userId } }),
 }));
 
 vi.mock('@/src/lib/persisted-drafts', async (importOriginal) => ({
@@ -64,6 +66,7 @@ describe('CookScreen', () => {
     drafts.clearDraft.mockResolvedValue(undefined);
     drafts.loadDraft.mockResolvedValue(null);
     drafts.saveDraft.mockResolvedValue(undefined);
+    authState.userId = 'user-1';
     pantry.items = [{
       id: 'pantry-tomato',
       user_id: 'user-1',
@@ -75,6 +78,26 @@ describe('CookScreen', () => {
       created_at: '2026-08-07T08:00:00.000Z',
       updated_at: '2026-08-07T08:00:00.000Z',
     }];
+  });
+
+  it('ignores an account-A restrictions response that resolves after account B', async () => {
+    let resolveA!: (value: { allergens: string[]; dietaryPreferences: string[] }) => void;
+    let resolveB!: (value: { allergens: string[]; dietaryPreferences: string[] }) => void;
+    vi.mocked(profileRepository.getRestrictions)
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveA = resolve; }))
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveB = resolve; }));
+    const view = render(<CookScreen />);
+    await waitFor(() => expect(profileRepository.getRestrictions).toHaveBeenCalledWith('user-1'));
+
+    authState.userId = 'user-2';
+    view.rerender(<CookScreen />);
+    await waitFor(() => expect(profileRepository.getRestrictions).toHaveBeenCalledWith('user-2'));
+    await act(async () => resolveB({ allergens: ['milk'], dietaryPreferences: [] }));
+    expect(screen.getByText('Active allergy exclusions: milk')).toBeTruthy();
+
+    await act(async () => resolveA({ allergens: ['peanut'], dietaryPreferences: [] }));
+    expect(screen.getByText('Active allergy exclusions: milk')).toBeTruthy();
+    expect(screen.queryByText('Active allergy exclusions: peanut')).toBeNull();
   });
 
   it('fails closed and offers retry when restrictions cannot be loaded', async () => {
