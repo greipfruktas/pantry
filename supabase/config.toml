@@ -35,8 +35,14 @@ file_size_limit = "10MiB"
 
 [auth]
 enabled = true
-site_url = "http://localhost:8081"
-additional_redirect_urls = ["pantryrecipe://auth/recovery", "http://localhost:8081/auth/recovery", "http://localhost:8081/**"]
+site_url = "https://pantry-recipe-livid.vercel.app"
+additional_redirect_urls = [
+  "pantryrecipe://auth/recovery",
+  "http://localhost:8081/auth/recovery",
+  "http://localhost:8081/**",
+  "https://pantry-recipe-livid.vercel.app/auth/recovery",
+  "https://pantry-recipe-livid.vercel.app/**",
+]
 jwt_expiry = 3600
 enable_refresh_token_rotation = true
 refresh_token_reuse_interval = 10

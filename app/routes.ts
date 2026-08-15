@@ -1,3 +1,5 @@
+export const rootRoute = '/(tabs)/cook' as const;
+
 export const tabRoutes = [
   { name: 'cook', title: 'Cook' },
   { name: 'recipes', title: 'Recipes' },
