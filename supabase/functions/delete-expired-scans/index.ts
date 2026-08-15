@@ -33,6 +33,8 @@ export interface IncrementalCleanupRepository {
   loadCheckpoint(): Promise<{ objectCursor: string; scanCursor: string }>;
   listObjectPage(after: string, cutoff: Date, limit: number): Promise<Array<{ path: string; removable: boolean }>>;
   listScanPage(after: string, cutoff: Date, limit: number): Promise<Array<{ id: string; removable: boolean }>>;
+  clearObjectFailure(path: string): Promise<void>;
+  recordObjectFailure(path: string): Promise<void>;
   removeExpiredScanRecordsForPath(path: string, cutoff: Date): Promise<number>;
   removeScanRecord(id: string): Promise<void>;
   removeStorageObject(path: string): Promise<void>;
@@ -59,11 +61,17 @@ export async function cleanupExpiredScansIncrementally(
   const objects = await repository.listObjectPage(checkpoint.objectCursor, cutoff, pageSize);
   const removableObjects = objects.filter((item) => item.removable);
   const objectResults = await Promise.allSettled(removableObjects.map(async (item) => {
-    const deletedRecords = await repository.removeExpiredScanRecordsForPath(item.path, cutoff);
-    await repository.removeStorageObject(item.path);
-    return deletedRecords;
+    try {
+      const deletedRecords = await repository.removeExpiredScanRecordsForPath(item.path, cutoff);
+      await repository.removeStorageObject(item.path);
+      await repository.clearObjectFailure(item.path);
+      return deletedRecords;
+    } catch (error) {
+      await repository.recordObjectFailure(item.path);
+      throw error;
+    }
   }));
-  if (objectResults.some((result) => result.status === 'rejected')) throw new Error('CLEANUP_PARTIAL_FAILURE');
+  const objectFailed = objectResults.some((result) => result.status === 'rejected');
   const objectCursor = objects.length < pageSize ? '' : objects[objects.length - 1].path;
   const afterObjects = { objectCursor, scanCursor: checkpoint.scanCursor };
   if (!await repository.saveCheckpoint(afterObjects, checkpoint)) throw new Error('CHECKPOINT_CONFLICT');
@@ -71,11 +79,12 @@ export async function cleanupExpiredScansIncrementally(
   const scans = await repository.listScanPage(checkpoint.scanCursor, cutoff, pageSize);
   const scanResults = await Promise.allSettled(scans.filter((item) => item.removable)
     .map((item) => repository.removeScanRecord(item.id)));
-  if (scanResults.some((result) => result.status === 'rejected')) throw new Error('CLEANUP_PARTIAL_FAILURE');
+  const scanFailed = scanResults.some((result) => result.status === 'rejected');
   const scanCursor = scans.length < pageSize ? EMPTY_UUID_CURSOR : scans[scans.length - 1].id;
   if (!await repository.saveCheckpoint({ objectCursor, scanCursor }, afterObjects)) {
     throw new Error('CHECKPOINT_CONFLICT');
   }
+  if (objectFailed || scanFailed) throw new Error('CLEANUP_PARTIAL_FAILURE');
 
   return {
     deletedObjects: objectResults.length,
@@ -254,6 +263,16 @@ export class SupabaseScanCleanupRepository implements IncrementalCleanupReposito
       .eq('storage_path', path).lt('created_at', cutoff.toISOString()).select('id');
     if (error) throw new Error('SCAN_DELETE_FAILED');
     return Array.isArray(data) ? data.length : 0;
+  }
+
+  async recordObjectFailure(path: string): Promise<void> {
+    const { error } = await this.client.rpc('record_food_scan_cleanup_failure', { failed_path: path });
+    if (error) throw new Error('FAILURE_RECORD_FAILED');
+  }
+
+  async clearObjectFailure(path: string): Promise<void> {
+    const { error } = await this.client.from('photo_scan_cleanup_failures').delete().eq('path', path);
+    if (error) throw new Error('FAILURE_CLEAR_FAILED');
   }
 
   async removeScanRecord(id: string): Promise<void> {

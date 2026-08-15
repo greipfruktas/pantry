@@ -45,8 +45,10 @@ keys, or photo bytes. Authentication forms deliberately do not use persisted dra
   between the 23-hour cutoff and the 24-hour promise. At the default 1,000-object/1,000-row page,
   monitor backlog and cursor-cycle duration and increase invocation frequency before a cycle reaches
   one hour; alert on partial failures or stalled cursors.
-- Cleanup or Storage deletion failures return a stable error and leave records available for a
-  later retry; application logs do not include owner object paths.
+- Cleanup or Storage deletion failures return a stable error, durably record the failed object for
+  monitoring, and retry it on the next bounded cursor cycle without starving unrelated rows. The
+  matching expired database record may already be gone when its orphaned Storage object is retried;
+  application logs do not include owner object paths.
 
 Never expose `SUPABASE_SERVICE_ROLE_KEY` to the Expo application, browser bundle, or a scheduled
 job's logs. Call the cleanup function from a secret-bearing server-side scheduler over TLS.

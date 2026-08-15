@@ -123,7 +123,9 @@ toolchain are release-gate prerequisites.
   that exact schema. Web/iOS/Android builds must point to this same project/version.
 - [ ] Configure a secret-bearing server scheduler to POST `delete-expired-scans` at least hourly;
   verify a complete durable-cursor cycle stays below the one-hour retention margin at production
-  volume, and alert on non-2xx results, stalled cursors/backlog, or a missed 24-hour deadline.
+  volume, and alert on non-2xx results, stalled cursors/backlog, nonempty
+  `photo_scan_cleanup_failures`, or a missed 24-hour deadline. Confirm failure entries clear after
+  the object becomes deletable and its next cursor-cycle retry succeeds.
 - [ ] Verify the `food-scans` bucket is private and production RLS/storage policies reject
   cross-owner reads/writes/deletes. Confirm the deletion tombstone trigger remains installed after
   applying Storage service upgrades.

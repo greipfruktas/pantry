@@ -21,6 +21,7 @@ const CUTOFF = new Date('2026-08-08T12:00:00.000Z');
 const EMPTY_UUID_CURSOR_FOR_TEST = '00000000-0000-0000-0000-000000000000';
 
 class MemoryCleanupRepository implements ScanCleanupRepository, IncrementalCleanupRepository {
+  readonly objectFailures = new Map<string, number>();
   readonly removedObjects: string[] = [];
   readonly removedRecords: string[] = [];
   checkpoint = { objectCursor: '', scanCursor: '00000000-0000-0000-0000-000000000000' };
@@ -71,6 +72,14 @@ class MemoryCleanupRepository implements ScanCleanupRepository, IncrementalClean
       .map((scan) => scan.id);
     for (const id of ids) await this.removeScanRecord(id);
     return ids.length;
+  }
+
+  async recordObjectFailure(path: string): Promise<void> {
+    this.objectFailures.set(path, (this.objectFailures.get(path) ?? 0) + 1);
+  }
+
+  async clearObjectFailure(path: string): Promise<void> {
+    this.objectFailures.delete(path);
   }
 
   async visitStorageObjects(visitor: (object: StoredScanObject) => Promise<void>): Promise<void> {
@@ -274,18 +283,37 @@ testCase('checkpoints bounded pages so repeated runs make progress without globa
   ]);
 });
 
-testCase('does not advance a page checkpoint when a deletion fails', async () => {
+testCase('records an object failure while advancing both pages so unrelated rows are not starved', async () => {
+  const unrelatedId = '00000000-0000-0000-0000-000000000002';
   const repository = new MemoryCleanupRepository(
-    [{ createdAt: '2026-08-07T08:00:00.000Z', id: '00000000-0000-0000-0000-000000000001', storagePath: 'a.jpg' }],
-    [{ createdAt: '2026-08-07T08:00:00.000Z', path: 'a.jpg' }],
+    [{ createdAt: '2026-08-07T08:00:00.000Z', id: unrelatedId, storagePath: 'already-gone.jpg' }],
+    [
+      { createdAt: '2026-08-07T08:00:00.000Z', path: 'a-blocked.jpg' },
+      { createdAt: '2026-08-07T08:00:00.000Z', path: 'b-removable.jpg' },
+    ],
   );
-  repository.removeStorageObject = async () => { throw new Error('transient'); };
+  const remove = repository.removeStorageObject.bind(repository);
+  repository.removeStorageObject = async (path) => {
+    if (path === 'a-blocked.jpg') throw new Error('persistent');
+    await remove(path);
+  };
 
   await assert.rejects(() => cleanupExpiredScansIncrementally(repository, CUTOFF, 1), /CLEANUP_PARTIAL_FAILURE/);
-  assert.equal(repository.checkpoint.objectCursor, '');
+  assert.equal(repository.checkpoint.objectCursor, 'a-blocked.jpg');
+  assert.equal(repository.checkpoint.scanCursor, unrelatedId);
+  assert.equal(repository.objectFailures.get('a-blocked.jpg'), 1);
+  assert.deepEqual(repository.removedRecords, [unrelatedId]);
+
+  await cleanupExpiredScansIncrementally(repository, CUTOFF, 1);
+  assert.deepEqual(repository.removedObjects, ['b-removable.jpg']);
+  assert.equal(repository.checkpoint.objectCursor, 'b-removable.jpg');
+
+  await cleanupExpiredScansIncrementally(repository, CUTOFF, 1);
+  await assert.rejects(() => cleanupExpiredScansIncrementally(repository, CUTOFF, 1), /CLEANUP_PARTIAL_FAILURE/);
+  assert.equal(repository.objectFailures.get('a-blocked.jpg'), 2);
 });
 
-testCase('does not advance the scan checkpoint when a row deletion fails', async () => {
+testCase('advances the scan checkpoint after a row deletion failure so later rows are not starved', async () => {
   const id = '00000000-0000-0000-0000-000000000001';
   const repository = new MemoryCleanupRepository(
     [{ createdAt: '2026-08-07T08:00:00.000Z', id, storagePath: 'missing.jpg' }],
@@ -294,7 +322,7 @@ testCase('does not advance the scan checkpoint when a row deletion fails', async
   repository.removeScanRecord = async () => { throw new Error('transient'); };
 
   await assert.rejects(() => cleanupExpiredScansIncrementally(repository, CUTOFF, 1), /CLEANUP_PARTIAL_FAILURE/);
-  assert.equal(repository.checkpoint.scanCursor, EMPTY_UUID_CURSOR_FOR_TEST);
+  assert.equal(repository.checkpoint.scanCursor, id);
 });
 
 testCase('deletes expired records with their object even when the scan cursor has passed them', async () => {

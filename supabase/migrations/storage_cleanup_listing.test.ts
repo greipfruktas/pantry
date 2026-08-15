@@ -30,5 +30,8 @@ describe('storage cleanup keyset migration', () => {
     expect(incrementalMigration).toContain('list_food_scan_cleanup_objects_page');
     expect(incrementalMigration).toContain('list_expired_scan_cleanup_page');
     expect(incrementalMigration).toMatch(/grant select, update on table public\.photo_scan_cleanup_state to service_role/iu);
+    expect(incrementalMigration).toContain('create table public.photo_scan_cleanup_failures');
+    expect(incrementalMigration).toContain('record_food_scan_cleanup_failure');
+    expect(incrementalMigration).toMatch(/on conflict \(path\) do update[\s\S]*attempts = public\.photo_scan_cleanup_failures\.attempts \+ 1/iu);
   });
 });

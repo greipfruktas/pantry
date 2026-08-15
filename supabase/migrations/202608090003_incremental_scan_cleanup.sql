@@ -9,6 +9,29 @@ alter table public.photo_scan_cleanup_state enable row level security;
 revoke all on table public.photo_scan_cleanup_state from public, anon, authenticated;
 grant select, update on table public.photo_scan_cleanup_state to service_role;
 
+create table public.photo_scan_cleanup_failures (
+  path text primary key,
+  first_failed_at timestamptz not null default timezone('utc', now()),
+  last_failed_at timestamptz not null default timezone('utc', now()),
+  attempts bigint not null default 1 check (attempts > 0)
+);
+alter table public.photo_scan_cleanup_failures enable row level security;
+revoke all on table public.photo_scan_cleanup_failures from public, anon, authenticated;
+grant select, delete on table public.photo_scan_cleanup_failures to service_role;
+
+create or replace function public.record_food_scan_cleanup_failure(failed_path text)
+returns void language plpgsql security definer set search_path = ''
+as $$
+begin
+  insert into public.photo_scan_cleanup_failures(path) values (failed_path)
+  on conflict (path) do update set
+    attempts = public.photo_scan_cleanup_failures.attempts + 1,
+    last_failed_at = timezone('utc', now());
+end;
+$$;
+revoke all on function public.record_food_scan_cleanup_failure(text) from public, anon, authenticated;
+grant execute on function public.record_food_scan_cleanup_failure(text) to service_role;
+
 create index if not exists photo_scans_cleanup_age_id_idx
 on public.photo_scans(created_at, id);
 create index if not exists photo_scans_cleanup_path_age_idx
