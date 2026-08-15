@@ -9,7 +9,7 @@ const DeleteResultSchema = z.object({
   deletedRecords: z.number().int().nonnegative(),
 }).strict();
 
-const PrivacyErrorCodeSchema = z.enum(['AUTH_REQUIRED', 'DELETE_FAILED', 'INVALID_INPUT']);
+const PrivacyErrorCodeSchema = z.enum(['AUTH_REQUIRED', 'DELETE_FAILED', 'EXPORT_FAILED', 'INVALID_INPUT']);
 const MAX_ERROR_PAYLOAD_BYTES = 8_192;
 const ERROR_BODY_TIMEOUT_MS = 1_000;
 const LOCAL_CLEANUP_TIMEOUT_MS = 2_000;
@@ -188,7 +188,7 @@ export async function deleteStoredScans() {
 
 export async function exportAccountData(): Promise<unknown> {
   const { data, error } = await supabase.rpc('export_account_data', {});
-  if (error || !data) throw new PrivacyApiError('DELETE_FAILED');
+  if (error || !data) throw new PrivacyApiError('EXPORT_FAILED');
   return data;
 }
 

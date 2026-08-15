@@ -388,7 +388,7 @@ export function RecipeEditor({
         <AppText accessibilityRole="header" variant="title">Edit recipe</AppText>
         <AppText color="muted">This copy is yours. The generated source and pantry stay unchanged.</AppText>
       </View>
-      <RecipeSafetyNotice ownerId={ownerId} />
+      <RecipeSafetyNotice excludedAllergens={persisted.excludedAllergens} />
 
       {error ? <AppText accessibilityRole="alert">{error}</AppText> : null}
       {conflicted && onReload ? (

@@ -78,6 +78,7 @@ export function CookScreen({ generate = defaultGenerate, onSubmit }: CookScreenP
   const [allowOptional, setAllowOptional] = useState(false);
   const [dietaryOverrideIds, setDietaryOverrideIds] = useState<string[]>([]);
   const [restrictions, setRestrictions] = useState<ProfileRestrictions>({ allergens: [], dietaryPreferences: [] });
+  const [restrictionsState, setRestrictionsState] = useState<'loading' | 'ready' | 'error'>('loading');
   const [error, setError] = useState<unknown>(null);
   const [lastDraft, setLastDraft] = useState<CookDraft | null>(null);
   const [lastDraftRevision, setLastDraftRevision] = useState(0);
@@ -114,14 +115,18 @@ export function CookScreen({ generate = defaultGenerate, onSubmit }: CookScreenP
     void saveDraft('cook', currentDraft(), user.id).catch(() => undefined);
   }, [allowOptional, dietaryOverrideIds, draftReady, ingredients, servings, user?.id]);
 
-  useEffect(() => {
-    let active = true;
-    if (user) void import('@/src/features/profile/profile-repository').then(({ profileRepository }) => (
-      profileRepository.getRestrictions(user.id)
+  function loadRestrictions(ownerId: string) {
+    setRestrictionsState('loading');
+    return import('@/src/features/profile/profile-repository').then(({ profileRepository }) => (
+      profileRepository.getRestrictions(ownerId)
     )).then((value) => {
-      if (active) setRestrictions(value);
-    }).catch(() => undefined);
-    return () => { active = false; };
+      setRestrictions(value);
+      setRestrictionsState('ready');
+    }).catch(() => setRestrictionsState('error'));
+  }
+
+  useEffect(() => {
+    if (user) void loadRestrictions(user.id);
   }, [user?.id]);
 
   function currentDraft(): CookDraft {
@@ -209,9 +214,16 @@ export function CookScreen({ generate = defaultGenerate, onSubmit }: CookScreenP
         }}
         servings={servings}
       />
+      {restrictionsState === 'loading' ? <AppText color="muted">Loading dietary restrictions…</AppText> : null}
+      {restrictionsState === 'error' ? (
+        <View>
+          <AppText accessibilityRole="alert">Could not load dietary restrictions. Recipe generation is paused for safety.</AppText>
+          <AppButton accessibilityLabel="Retry loading dietary restrictions" onPress={() => user && void loadRestrictions(user.id)}>Retry</AppButton>
+        </View>
+      ) : null}
       <AppButton
         accessibilityLabel="Find recipes"
-        disabled={ingredients.length === 0}
+        disabled={ingredients.length === 0 || restrictionsState !== 'ready'}
         loading={submitting}
         onPress={submit}
         style={styles.primaryAction}

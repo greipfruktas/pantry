@@ -281,4 +281,9 @@ describe('privacy API', () => {
     await expect(deleteStoredScans()).rejects.toEqual(new PrivacyApiError('DELETE_FAILED'));
     expect(cancellationStarted).toBe(true);
   });
+
+  it('uses an export-specific stable error without deletion copy', async () => {
+    vi.mocked(supabase.rpc).mockResolvedValueOnce({ data: null, error: new Error('offline') } as never);
+    await expect(exportAccountData()).rejects.toEqual(new PrivacyApiError('EXPORT_FAILED'));
+  });
 });

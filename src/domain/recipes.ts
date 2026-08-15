@@ -10,6 +10,11 @@ export const GeneratedRecipeSchema = z.object({
   ingredients: z.array(IngredientInputSchema).min(1),
   steps: z.array(z.string().trim().min(1)).min(1),
   nutrition: NutritionResultSchema,
+  allergenComposition: z.object({
+    complete: z.boolean(),
+    contains: z.array(z.string().trim().min(1)),
+  }).strict().optional(),
+  excludedAllergens: z.array(z.string().trim().min(1)).default([]),
 }).strict();
 
 export type GeneratedRecipe = z.infer<typeof GeneratedRecipeSchema>;

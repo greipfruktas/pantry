@@ -8,6 +8,12 @@ const migration = readFileSync(
 );
 
 describe('final paid-call and recipe boundaries', () => {
+  it('preserves only trusted generated nutrition or invalidates edited nutrition', () => {
+    expect(migration).toMatch(/source\.recipe into source_snapshot/iu);
+    expect(migration).toMatch(/edited_recipe -> 'ingredients' = source_snapshot -> 'ingredients'[\s\S]*?then source_snapshot -> 'nutrition'/iu);
+    expect(migration).toMatch(/else jsonb_build_object\([\s\S]*?'status', 'incomplete'[\s\S]*?'totals', null/iu);
+    expect(migration).toMatch(/'excludedAllergens', source_snapshot -> 'excludedAllergens'/u);
+  });
   it('serializes per-user photo quota reservations before counting and inserting', () => {
     expect(migration).toMatch(/pg_advisory_xact_lock[\s\S]*select count\(\*\)[\s\S]*insert into public\.photo_recognition_attempts/iu);
     expect(migration).toMatch(/recent_count >= 5[\s\S]*return false/iu);

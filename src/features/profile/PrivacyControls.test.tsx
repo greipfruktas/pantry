@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react-nativ
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { PrivacyControls } from './PrivacyControls';
-import { deleteAccountData, deleteStoredScans } from './privacy-api';
+import { deleteAccountData, deleteStoredScans, exportAccountData, PrivacyApiError } from './privacy-api';
 
 function hasAccessibleAncestor(node: ReturnType<typeof screen.getByText>): boolean {
   let parent = node.parent;
@@ -16,6 +16,8 @@ function hasAccessibleAncestor(node: ReturnType<typeof screen.getByText>): boole
 vi.mock('./privacy-api', () => ({
   deleteAccountData: vi.fn(),
   deleteStoredScans: vi.fn(),
+  exportAccountData: vi.fn(),
+  PrivacyApiError: class PrivacyApiError extends Error { constructor(readonly code: string) { super(code); } },
 }));
 
 vi.mock('react-native', async (importOriginal) => {
@@ -34,6 +36,15 @@ describe('PrivacyControls', () => {
     vi.clearAllMocks();
     vi.mocked(deleteStoredScans).mockResolvedValue({ deletedObjects: 2, deletedRecords: 1 });
     vi.mocked(deleteAccountData).mockResolvedValue({ draftsCleared: true, remoteConfirmed: true, sessionCleared: true });
+    vi.mocked(exportAccountData).mockResolvedValue({ pantry: [] });
+  });
+
+  it('shows export-specific actionable copy when export fails', async () => {
+    vi.mocked(exportAccountData).mockRejectedValue(new PrivacyApiError('EXPORT_FAILED'));
+    render(<PrivacyControls ownerId="owner-1" />);
+    fireEvent.press(screen.getByLabelText('Export account data'));
+    expect(await screen.findByText('Export could not finish')).toBeTruthy();
+    expect(screen.getByLabelText('Retry export')).toBeTruthy();
   });
 
   it('explains photo permission and explicitly confirms stored-photo deletion', async () => {

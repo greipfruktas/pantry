@@ -76,7 +76,7 @@ grant execute on function tests.get_nutrition_test_uid(text) to authenticated;
 
 begin;
 
-select plan(8);
+select plan(9);
 
 select tests.create_nutrition_test_user('quota-owner');
 select tests.create_nutrition_test_user('quota-other');
@@ -102,6 +102,11 @@ select is(
   'a reservation crossing 60 lookups in one rolling hour is rejected'
 );
 reset role;
+
+select lives_ok(
+  $$ select public.validate_nutrition_result('{"status":"incomplete","totals":{"calories":10,"protein":1,"carbohydrates":2,"fat":0.5},"perServing":{"calories":5,"protein":0.5,"carbohydrates":1,"fat":0.25},"unmatched":[1]}'::jsonb) $$,
+  'incomplete nutrition accepts bounded matched-only partial totals'
+);
 
 select results_eq(
   $$

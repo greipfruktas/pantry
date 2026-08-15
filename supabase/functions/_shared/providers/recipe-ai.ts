@@ -43,7 +43,7 @@ export class RecipeAiProvider implements RecipeProvider {
           model: this.options.model,
           requestedServings: request.requestedServings,
           responseSchema: {
-            recipes: 'Exactly three strict GeneratedRecipe objects. Missing ingredients must use classification "optional".',
+            recipes: 'Exactly three strict GeneratedRecipe objects. Each recipe must include allergenComposition: { complete, contains }. Set complete=false whenever a branded, packaged, composite, sauce, confection, or otherwise ambiguous ingredient cannot be fully decomposed; contains must list every canonical allergen in all ingredients. Missing ingredients must use classification "optional".',
           },
         }),
         headers: {

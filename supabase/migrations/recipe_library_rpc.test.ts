@@ -8,6 +8,13 @@ const migration = readFileSync(
 );
 
 describe('recipe library migration', () => {
+  it('accepts partial totals while retaining incomplete provenance', () => {
+    expect(migration).toMatch(/status' = 'incomplete'[\s\S]*?totals' = 'null'::jsonb[\s\S]*?jsonb_typeof\(nutrition -> 'totals'\)/iu);
+  });
+
+  it('returns captured generation-time allergy metadata with saved recipes', () => {
+    expect(migration).toMatch(/recipe_snapshot_json[\s\S]*?'excludedAllergens'[\s\S]*?recipe\.snapshot -> 'excludedAllergens'/iu);
+  });
   it('keeps save and versioned child replacement inside database RPC transactions', () => {
     expect(migration).toContain('create or replace function public.save_generated_recipe');
     expect(migration).toContain('create or replace function public.update_user_recipe');

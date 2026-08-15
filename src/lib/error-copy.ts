@@ -1,6 +1,7 @@
 export type StableErrorCode =
   | 'AUTH_REQUIRED'
   | 'DELETE_FAILED'
+  | 'EXPORT_FAILED'
   | 'INVALID_INPUT'
   | 'NETWORK_UNAVAILABLE'
   | 'PROVIDER_UNAVAILABLE'
@@ -19,6 +20,7 @@ export interface UserFacingError {
 const stableCodes = new Set<StableErrorCode>([
   'AUTH_REQUIRED',
   'DELETE_FAILED',
+  'EXPORT_FAILED',
   'INVALID_INPUT',
   'NETWORK_UNAVAILABLE',
   'PROVIDER_UNAVAILABLE',
@@ -50,6 +52,11 @@ const copy: Record<StableErrorCode, Omit<UserFacingError, 'code'>> = {
     message: 'Some requested data may remain. Try again or contact support.',
     retryLabel: 'Try again',
     title: 'Deletion could not finish',
+  },
+  EXPORT_FAILED: {
+    message: 'Your data could not be exported. Try again; nothing was deleted.',
+    retryLabel: 'Retry export',
+    title: 'Export could not finish',
   },
   INVALID_INPUT: {
     message: 'Check the highlighted information, then try again.',

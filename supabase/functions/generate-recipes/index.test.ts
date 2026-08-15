@@ -105,6 +105,19 @@ testCase('rejects compound and aliased stored allergens before persistence', asy
   }
 });
 
+testCase('fails closed for ambiguous packaged ingredients without complete composition metadata', async () => {
+  const response = await invokeGenerate({ allergens: ['peanut'], available: ['satay sauce'] }, providerReturningOutput({
+    recipes: Array.from({ length: 3 }, (_, index) => recipeFixture({
+      allergenComposition: { complete: false, contains: [] },
+      id: `ambiguous-${index}`,
+      ingredients: ['satay sauce'],
+    })),
+  }));
+  assert.equal(response.status, 422);
+  assert.equal(await errorCode(response), 'UNSAFE_RECIPE');
+  assert.equal(await generatedRecipeCount(), 0);
+});
+
 testCase('client allergy data cannot remove a stored strict exclusion', async () => {
   const response = await invokeGenerate(
     { available: ['peanut'] },

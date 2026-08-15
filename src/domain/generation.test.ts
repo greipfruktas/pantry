@@ -5,6 +5,22 @@ import { scaleRecipe } from './recipes';
 import { recipeFixture, requestFixture } from './test-fixtures';
 
 describe('validateRecipeCandidate', () => {
+  it.each(['satay sauce', 'praline', 'marzipan', 'unknown packaged food'])(
+    'fails closed for ambiguous composite %s without complete composition metadata',
+    (ingredient) => {
+      expect(() => validateRecipeCandidate(recipeFixture({
+        allergenComposition: { complete: false, contains: [] },
+        ingredients: [ingredient],
+      }), requestFixture({ allergens: ['peanut'], available: [ingredient] }))).toThrow('ALLERGEN_COMPOSITION_UNKNOWN');
+    },
+  );
+
+  it('blocks a declared canonical allergen even when the branded ingredient name is opaque', () => {
+    expect(() => validateRecipeCandidate(recipeFixture({
+      allergenComposition: { complete: true, contains: ['tree nuts'] },
+      ingredients: ['Golden praline'],
+    }), requestFixture({ allergens: ['almond'], available: ['Golden praline'] }))).toThrow('ALLERGEN:tree nuts');
+  });
   it('rejects an unlisted staple when optional additions are disabled', () => {
     const request = requestFixture({ available: ['egg'], allowOptional: false });
 

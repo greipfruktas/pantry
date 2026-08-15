@@ -456,7 +456,7 @@ export function RecipeDetailScreen({
         <AppText accessibilityRole="header" variant="title">{recipe.title}</AppText>
         <AppText color="muted">Estimated time: about {recipe.steps.length * 10} min</AppText>
       </View>
-      <RecipeSafetyNotice ownerId={ownerId} />
+      <RecipeSafetyNotice excludedAllergens={recipe.excludedAllergens} />
 
       {onSaveGenerated ? (
         <AppButton accessibilityLabel="Save recipe" loading={saving} onPress={() => void saveGenerated()}>

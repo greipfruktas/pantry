@@ -19,6 +19,15 @@ export function validateRecipeCandidate(candidate: unknown, request: GenerationR
   const recipe = GeneratedRecipeSchema.parse(candidate);
   const available = new Set(parsedRequest.available.map(normalizeIngredientName));
 
+  if (parsedRequest.allergens.length > 0 && recipe.allergenComposition?.complete !== true) {
+    throw new Error('ALLERGEN_COMPOSITION_UNKNOWN');
+  }
+  for (const declared of recipe.allergenComposition?.contains ?? []) {
+    if (parsedRequest.allergens.some((allergen) => ingredientMatchesAllergen(declared, allergen))) {
+      throw new Error(`ALLERGEN:${normalizeIngredientName(declared)}`);
+    }
+  }
+
   if (recipe.servings !== parsedRequest.requestedServings) {
     throw new Error(`SERVINGS_MISMATCH:${recipe.servings}`);
   }
@@ -40,5 +49,5 @@ export function validateRecipeCandidate(candidate: unknown, request: GenerationR
     throw new Error(`UNAVAILABLE_INGREDIENT:${normalizedName}`);
   }
 
-  return recipe;
+  return { ...recipe, excludedAllergens: parsedRequest.allergens };
 }

@@ -374,6 +374,7 @@ describe('RecipeDetailScreen', () => {
 
   it('labels partial nutrition from matched ingredients as incomplete', async () => {
     const recipe = recipeFixture({
+      excludedAllergens: ['peanut'],
       ingredients: [
         { amount: 1, name: 'egg', unit: 'each' },
         { amount: 1, name: 'mystery leaf', unit: 'handful' },
@@ -396,6 +397,7 @@ describe('RecipeDetailScreen', () => {
     expect(await screen.findByText('Partial values from matched ingredients only.')).toBeTruthy();
     expect(screen.getByText('Unmatched: mystery leaf')).toBeTruthy();
     expect(screen.getByText('Calories: 60 per serving · 120 full recipe')).toBeTruthy();
+    expect(screen.getByText(/Allergy exclusions captured when generated: peanut/u)).toBeTruthy();
   });
 
   it('requires explicit confirmation even when generated amount and unit are valid', async () => {

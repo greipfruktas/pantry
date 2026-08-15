@@ -75,11 +75,11 @@ export function createManageAccountDataHandler(dependencies: ManageAccountDataDe
         await repository.beginAccountDeletion(authenticated.userId);
       }
       const scanResult = await repository.deleteScans(authenticated.userId);
+      await repository.clearCleanupFailures(authenticated.userId);
       if (parsed.data.action === 'delete-account') {
         // Writes are tombstoned before both passes. This final pass catches objects that
         // committed while the first recursive snapshot was being deleted.
         await repository.deleteScans(authenticated.userId);
-        await repository.clearCleanupFailures(authenticated.userId);
         await repository.deleteAccount(authenticated.userId);
       }
       return jsonResponse(scanResult, 200);

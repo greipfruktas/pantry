@@ -36,6 +36,7 @@ test('signs in, generates, saves, edits, recalculates, cooks, favorites, and rel
   let generatedSourceWrites = 0;
   let pantryWrites = 0;
   const generated: GeneratedRecipe = {
+    excludedAllergens: [],
     id: generatedId,
     title: 'Provider tomato plate',
     servings: 1,

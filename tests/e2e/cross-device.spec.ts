@@ -36,6 +36,7 @@ test('syncs cooking history and favorites between two authenticated devices', as
   let cookedAt: string | null = null;
   const baseRecipe: UserRecipe = {
     cookedAt: null,
+    excludedAllergens: [],
     id: recipeId,
     ingredients: [{ amount: 2, name: 'tomato', unit: 'each' }],
     isFavorite: false,

@@ -45,7 +45,7 @@ testCase('deletes only the authenticated owner scans and orphan objects', async 
 
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), { deletedObjects: 2, deletedRecords: 1 });
-  assert.deepEqual(events, [`scans:${USER_ID}`]);
+  assert.deepEqual(events, [`scans:${USER_ID}`, `failures:${USER_ID}`]);
 });
 
 testCase('requires an exact explicit confirmation before deleting an account', async () => {
@@ -72,8 +72,8 @@ testCase('blocks uploads before removing scans and the database-backed account',
   assert.deepEqual(events, [
     `block:${USER_ID}`,
     `scans:${USER_ID}`,
-    `scans:${USER_ID}`,
     `failures:${USER_ID}`,
+    `scans:${USER_ID}`,
     `account:${USER_ID}`,
   ]);
 });

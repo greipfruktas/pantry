@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { PantryItem } from '@/src/features/pantry/pantry-repository';
+import { profileRepository } from '@/src/features/profile/profile-repository';
 import { CookScreen, type CookDraft, mergeConfirmedIngredients } from './CookScreen';
 
 const pantry = vi.hoisted(() => ({
@@ -74,6 +75,18 @@ describe('CookScreen', () => {
       created_at: '2026-08-07T08:00:00.000Z',
       updated_at: '2026-08-07T08:00:00.000Z',
     }];
+  });
+
+  it('fails closed and offers retry when restrictions cannot be loaded', async () => {
+    vi.mocked(profileRepository.getRestrictions)
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce({ allergens: ['peanut'], dietaryPreferences: [] });
+    render(<CookScreen />);
+
+    expect(await screen.findByText('Could not load dietary restrictions. Recipe generation is paused for safety.')).toBeTruthy();
+    expect(screen.getByLabelText('Find recipes').props.accessibilityState?.disabled ?? screen.getByLabelText('Find recipes').props.disabled).toBeTruthy();
+    fireEvent.press(screen.getByLabelText('Retry loading dietary restrictions'));
+    await waitFor(() => expect(screen.getByText('Active allergy exclusions: peanut')).toBeTruthy());
   });
 
   it('starts with one serving and optional additions off', async () => {

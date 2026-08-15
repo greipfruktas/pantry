@@ -43,7 +43,7 @@ begin
   if exists (
     select 1
     from jsonb_object_keys(recipe) as key(name)
-    where key.name not in ('id', 'title', 'servings', 'ingredients', 'steps', 'nutrition', 'notes')
+    where key.name not in ('id', 'title', 'servings', 'ingredients', 'steps', 'nutrition', 'notes', 'allergenComposition', 'excludedAllergens')
   ) then
     raise invalid_parameter_value using message = 'INVALID_RECIPE';
   end if;
@@ -158,15 +158,14 @@ begin
   end loop;
 
   if nutrition ->> 'status' = 'incomplete' then
-    if nutrition -> 'totals' is distinct from 'null'::jsonb
-      or nutrition -> 'perServing' is distinct from 'null'::jsonb
-    then
+    if nutrition -> 'totals' = 'null'::jsonb and nutrition -> 'perServing' = 'null'::jsonb then
+      return;
+    end if;
+    if jsonb_typeof(nutrition -> 'totals') is distinct from 'object'
+      or jsonb_typeof(nutrition -> 'perServing') is distinct from 'object' then
       raise invalid_parameter_value using message = 'INVALID_RECIPE';
     end if;
-    return;
-  end if;
-
-  if jsonb_array_length(nutrition -> 'unmatched') <> 0
+  elsif jsonb_array_length(nutrition -> 'unmatched') <> 0
     or jsonb_typeof(nutrition -> 'totals') is distinct from 'object'
     or jsonb_typeof(nutrition -> 'perServing') is distinct from 'object'
   then
@@ -232,6 +231,8 @@ as $$
         and step.user_id = recipe.user_id
     ), '[]'::jsonb),
     'nutrition', recipe.snapshot -> 'nutrition',
+    'allergenComposition', coalesce(recipe.snapshot -> 'allergenComposition', '{"complete":false,"contains":[]}'::jsonb),
+    'excludedAllergens', coalesce(recipe.snapshot -> 'excludedAllergens', '[]'::jsonb),
     'notes', recipe.notes,
     'version', recipe.version,
     'cookedAt', recipe.cooked_at,

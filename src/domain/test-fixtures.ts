@@ -37,6 +37,8 @@ export function recipeFixture(overrides: RecipeFixtureOverrides = {}): Generated
       perServing: { calories: calories / 2, protein: 12, carbohydrates: 2, fat: 15 },
       unmatched: [],
     },
+    allergenComposition: { complete: true, contains: [] },
+    excludedAllergens: [],
     ...recipeOverrides,
   };
 }

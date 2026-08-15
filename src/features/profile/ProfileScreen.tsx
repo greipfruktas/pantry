@@ -35,11 +35,29 @@ export function ProfileScreen() {
     );
   }
 
+  const signOutControl = (
+    <>
+      <AppButton
+        accessibilityLabel="Sign out"
+        loading={signingOut}
+        onPress={() => {
+          setSignOutError(false);
+          setSigningOut(true);
+          void signOut().catch(() => setSignOutError(true)).finally(() => setSigningOut(false));
+        }}
+      >
+        Sign out
+      </AppButton>
+      {signOutError ? <AppText accessibilityRole="alert">Could not sign out. Try again.</AppText> : null}
+    </>
+  );
+
   if (restrictionsQuery.isLoading) {
     return (
       <Screen>
         <AppText accessibilityRole="header" variant="title">Profile</AppText>
         <AppText color="muted">Loading restrictions…</AppText>
+        {signOutControl}
       </Screen>
     );
   }
@@ -55,6 +73,7 @@ export function ProfileScreen() {
         >
           Retry
         </AppButton>
+        {signOutControl}
       </Screen>
     );
   }
@@ -72,18 +91,7 @@ export function ProfileScreen() {
         saving={saveRestrictions.isPending}
       />
       <PrivacyControls ownerId={user.id} />
-      <AppButton
-        accessibilityLabel="Sign out"
-        loading={signingOut}
-        onPress={() => {
-          setSignOutError(false);
-          setSigningOut(true);
-          void signOut().catch(() => setSignOutError(true)).finally(() => setSigningOut(false));
-        }}
-      >
-        Sign out
-      </AppButton>
-      {signOutError ? <AppText accessibilityRole="alert">Could not sign out. Try again.</AppText> : null}
+      {signOutControl}
     </Screen>
   );
 }

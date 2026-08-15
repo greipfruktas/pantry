@@ -48,20 +48,34 @@ declare
   authenticated_user_id uuid := auth.uid();
   saved_recipe_id uuid;
   safe_recipe jsonb;
+  source_snapshot jsonb;
 begin
   if authenticated_user_id is null then
     raise insufficient_privilege using message = 'authentication required';
   end if;
-  if not exists (
-    select 1 from public.generated_recipes source
+  select source.recipe into source_snapshot
+    from public.generated_recipes source
     where source.id = generated_recipe_id and source.user_id = authenticated_user_id
-  ) then
+    for share;
+  if source_snapshot is null then
     raise no_data_found using message = 'RECIPE_UNAVAILABLE';
   end if;
-  safe_recipe := case
-    when edited_recipe #>> '{nutrition,status}' = 'incomplete' then edited_recipe
-    else jsonb_set(edited_recipe, '{nutrition,status}', '"estimated"'::jsonb, false)
-  end;
+  safe_recipe := edited_recipe || jsonb_build_object(
+    'allergenComposition', source_snapshot -> 'allergenComposition',
+    'excludedAllergens', source_snapshot -> 'excludedAllergens',
+    'nutrition', case
+      when edited_recipe -> 'ingredients' = source_snapshot -> 'ingredients'
+        and edited_recipe -> 'servings' = source_snapshot -> 'servings'
+      then source_snapshot -> 'nutrition'
+      else jsonb_build_object(
+        'status', 'incomplete', 'totals', null, 'perServing', null,
+        'unmatched', coalesce((
+          select jsonb_agg(ingredient.ordinality - 1)
+          from jsonb_array_elements(edited_recipe -> 'ingredients') with ordinality as ingredient(value, ordinality)
+        ), '[]'::jsonb)
+      )
+    end
+  );
   perform public.validate_recipe_snapshot(safe_recipe);
 
   insert into public.user_recipes(source_generated_recipe_id, title, servings, snapshot, notes, version)

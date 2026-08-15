@@ -70,6 +70,10 @@ toolchain are release-gate prerequisites.
 
 ### Safety and nutrition
 
+- [ ] With an active allergy, verify ambiguous composite/branded ingredients are rejected unless the
+  provider supplies complete structured composition metadata and canonical allergen declarations.
+  Verify saved recipe details show the exclusions captured at generation time, not the current profile.
+
 - [ ] Store a strict allergen, attempt to omit it from a generation request, and verify exact,
   compound, alias, and packaged-food forms are blocked (for example peanut butter, whole milk,
   bread/wheat, and almond/tree nuts). Review the serious-allergy disclaimer.

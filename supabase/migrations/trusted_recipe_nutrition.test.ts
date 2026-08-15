@@ -8,6 +8,9 @@ const migration = readFileSync(
 );
 
 describe('trusted recipe nutrition migration', () => {
+  it('accepts partial totals while retaining incomplete provenance', () => {
+    expect(migration).toMatch(/status' = 'incomplete'[\s\S]*?totals' = 'null'::jsonb[\s\S]*?jsonb_typeof\(nutrition -> 'totals'\)/iu);
+  });
   it('invalidates client nutrient values on material edits and records provenance', () => {
     expect(migration).toMatch(/material_changed[\s\S]*?snapshot[\s\S]*?incomplete/iu);
     expect(migration).toMatch(

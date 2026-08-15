@@ -88,6 +88,7 @@ describe('ProfileScreen', () => {
     expect(screen.getByText('Loading restrictions…')).toBeTruthy();
     expect(screen.queryByLabelText('Save restrictions')).toBeNull();
     expect(screen.queryByLabelText('Peanut allergy')).toBeNull();
+    expect(screen.getByLabelText('Sign out')).toBeTruthy();
   });
 
   it('keeps saving gated after a load failure and retries explicitly', async () => {
@@ -99,6 +100,7 @@ describe('ProfileScreen', () => {
 
     expect(await screen.findByText('Could not load your restrictions.')).toBeTruthy();
     expect(screen.queryByLabelText('Save restrictions')).toBeNull();
+    expect(screen.getByLabelText('Sign out')).toBeTruthy();
 
     fireEvent.press(screen.getByLabelText('Retry loading restrictions'));
 
