@@ -65,6 +65,7 @@ export function PhotoInput({ onConfirmed, stageTimeoutMs }: PhotoInputProps) {
     activeAttempt.current = null;
     setError(null);
     setWorking(false);
+    restoreTakePhotoFocus();
   }
 
   async function takePhoto() {

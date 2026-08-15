@@ -5,6 +5,7 @@ const DEFAULT_RETENTION_MS = 23 * 60 * 60 * 1_000;
 const DEFAULT_CLEANUP_TIMEOUT_MS = 50_000;
 const PAGE_SIZE = 1_000;
 const DELETE_BATCH_SIZE = 100;
+const EMPTY_UUID_CURSOR = '00000000-0000-0000-0000-000000000000';
 
 interface EnvironmentReader {
   get(name: string): string | undefined;
@@ -28,12 +29,60 @@ export interface ScanCleanupRepository {
   removeStorageObject(path: string): Promise<void>;
 }
 
+export interface IncrementalCleanupRepository {
+  loadCheckpoint(): Promise<{ objectCursor: string; scanCursor: string }>;
+  listObjectPage(after: string, cutoff: Date, limit: number): Promise<Array<{ path: string; removable: boolean }>>;
+  listScanPage(after: string, cutoff: Date, limit: number): Promise<Array<{ id: string; removable: boolean }>>;
+  removeExpiredScanRecordsForPath(path: string, cutoff: Date): Promise<number>;
+  removeScanRecord(id: string): Promise<void>;
+  removeStorageObject(path: string): Promise<void>;
+  saveCheckpoint(
+    checkpoint: { objectCursor: string; scanCursor: string },
+    expected: { objectCursor: string; scanCursor: string },
+  ): Promise<boolean>;
+}
+
 export interface DeleteExpiredScansDependencies {
   authorize(request: Request): boolean | Promise<boolean>;
-  createRepository(): ScanCleanupRepository;
+  createRepository(): IncrementalCleanupRepository;
   now?: () => Date;
   retentionMs?: number;
   cleanupTimeoutMs?: number;
+}
+
+export async function cleanupExpiredScansIncrementally(
+  repository: IncrementalCleanupRepository,
+  cutoff: Date,
+  pageSize = PAGE_SIZE,
+): Promise<{ deletedObjects: number; deletedRecords: number }> {
+  const checkpoint = await repository.loadCheckpoint();
+  const objects = await repository.listObjectPage(checkpoint.objectCursor, cutoff, pageSize);
+  const removableObjects = objects.filter((item) => item.removable);
+  const objectResults = await Promise.allSettled(removableObjects.map(async (item) => {
+    const deletedRecords = await repository.removeExpiredScanRecordsForPath(item.path, cutoff);
+    await repository.removeStorageObject(item.path);
+    return deletedRecords;
+  }));
+  if (objectResults.some((result) => result.status === 'rejected')) throw new Error('CLEANUP_PARTIAL_FAILURE');
+  const objectCursor = objects.length < pageSize ? '' : objects[objects.length - 1].path;
+  const afterObjects = { objectCursor, scanCursor: checkpoint.scanCursor };
+  if (!await repository.saveCheckpoint(afterObjects, checkpoint)) throw new Error('CHECKPOINT_CONFLICT');
+
+  const scans = await repository.listScanPage(checkpoint.scanCursor, cutoff, pageSize);
+  const scanResults = await Promise.allSettled(scans.filter((item) => item.removable)
+    .map((item) => repository.removeScanRecord(item.id)));
+  if (scanResults.some((result) => result.status === 'rejected')) throw new Error('CLEANUP_PARTIAL_FAILURE');
+  const scanCursor = scans.length < pageSize ? EMPTY_UUID_CURSOR : scans[scans.length - 1].id;
+  if (!await repository.saveCheckpoint({ objectCursor, scanCursor }, afterObjects)) {
+    throw new Error('CHECKPOINT_CONFLICT');
+  }
+
+  return {
+    deletedObjects: objectResults.length,
+    deletedRecords: objectResults.reduce((count, result) => (
+      count + (result.status === 'fulfilled' ? result.value : 0)
+    ), scanResults.length),
+  };
 }
 
 function timestampBefore(value: string | null | undefined, cutoff: Date): boolean {
@@ -137,7 +186,7 @@ export function createDeleteExpiredScansHandler(dependencies: DeleteExpiredScans
       const cleanupTimeoutMs = dependencies.cleanupTimeoutMs ?? DEFAULT_CLEANUP_TIMEOUT_MS;
       if (!Number.isFinite(cleanupTimeoutMs) || cleanupTimeoutMs <= 0) throw new Error('CLEANUP_UNAVAILABLE');
       const result = await withCleanupDeadline(
-        cleanupExpiredScans(dependencies.createRepository(), cutoff),
+        cleanupExpiredScansIncrementally(dependencies.createRepository(), cutoff),
         cleanupTimeoutMs,
       );
       return response(result, 200);
@@ -154,45 +203,57 @@ interface PhotoScanRow {
 }
 
 interface StorageObjectRow { created_at: string | null; name: string }
+interface CleanupObjectRow { name: string; removable: boolean }
+interface CleanupScanRow { id: string; removable: boolean }
 
-export class SupabaseScanCleanupRepository implements ScanCleanupRepository {
+export class SupabaseScanCleanupRepository implements IncrementalCleanupRepository {
   constructor(private readonly client: SupabaseClient) {}
 
-  async listScans(): Promise<PhotoScanCleanupRecord[]> {
-    const scans: PhotoScanCleanupRecord[] = [];
-    let cursor = '00000000-0000-0000-0000-000000000000';
-    for (;;) {
-      const { data, error } = await this.client.from('photo_scans')
-        .select('id, storage_path, created_at')
-        .gt('id', cursor)
-        .order('id', { ascending: true })
-        .limit(PAGE_SIZE);
-      if (error) throw new Error('SCAN_LIST_FAILED');
-      const rows = (data ?? []) as PhotoScanRow[];
-      scans.push(...rows.map((row) => ({
-        createdAt: row.created_at,
-        id: row.id,
-        storagePath: row.storage_path,
-      })));
-      if (rows.length < PAGE_SIZE) return scans;
-      cursor = rows[rows.length - 1].id;
-    }
+  async loadCheckpoint(): Promise<{ objectCursor: string; scanCursor: string }> {
+    const { data, error } = await this.client.from('photo_scan_cleanup_state')
+      .select('object_cursor, scan_cursor').eq('singleton', true).single();
+    if (error || !data) throw new Error('CHECKPOINT_LOAD_FAILED');
+    const row = data as { object_cursor: string; scan_cursor: string };
+    return { objectCursor: row.object_cursor, scanCursor: row.scan_cursor };
   }
 
-  async visitStorageObjects(visitor: (object: StoredScanObject) => Promise<void>): Promise<void> {
-    let cursor = '';
-    for (;;) {
-      const { data, error } = await this.client.rpc('list_food_scan_objects_page', {
-        after_name: cursor,
-        owner_prefix: null,
-        page_size: PAGE_SIZE,
-      });
-      if (error) throw new Error('STORAGE_LIST_FAILED');
-      const page = (data ?? []) as StorageObjectRow[];
-      for (const row of page) await visitor({ createdAt: row.created_at, path: row.name });
-      if (page.length < PAGE_SIZE) return;
-      cursor = page[page.length - 1].name;
-    }
+  async listObjectPage(after: string, cutoff: Date, limit: number) {
+    const { data, error } = await this.client.rpc('list_food_scan_cleanup_objects_page', {
+      after_name: after, cutoff_at: cutoff.toISOString(), page_size: limit,
+    });
+    if (error) throw new Error('STORAGE_LIST_FAILED');
+    return ((data ?? []) as CleanupObjectRow[]).map((row) => ({ path: row.name, removable: row.removable }));
+  }
+
+  async listScanPage(after: string, cutoff: Date, limit: number) {
+    const { data, error } = await this.client.rpc('list_expired_scan_cleanup_page', {
+      after_id: after, cutoff_at: cutoff.toISOString(), page_size: limit,
+    });
+    if (error) throw new Error('SCAN_LIST_FAILED');
+    return (data ?? []) as CleanupScanRow[];
+  }
+
+  async saveCheckpoint(
+    checkpoint: { objectCursor: string; scanCursor: string },
+    expected: { objectCursor: string; scanCursor: string },
+  ): Promise<boolean> {
+    const { data, error } = await this.client.from('photo_scan_cleanup_state').update({
+      object_cursor: checkpoint.objectCursor,
+      scan_cursor: checkpoint.scanCursor,
+      updated_at: new Date().toISOString(),
+    }).eq('singleton', true)
+      .eq('object_cursor', expected.objectCursor)
+      .eq('scan_cursor', expected.scanCursor)
+      .select('singleton');
+    if (error) throw new Error('CHECKPOINT_SAVE_FAILED');
+    return Array.isArray(data) && data.length === 1;
+  }
+
+  async removeExpiredScanRecordsForPath(path: string, cutoff: Date): Promise<number> {
+    const { data, error } = await this.client.from('photo_scans').delete()
+      .eq('storage_path', path).lt('created_at', cutoff.toISOString()).select('id');
+    if (error) throw new Error('SCAN_DELETE_FAILED');
+    return Array.isArray(data) ? data.length : 0;
   }
 
   async removeScanRecord(id: string): Promise<void> {
@@ -219,7 +280,7 @@ function productionAuthorize(request: Request): boolean {
   return Boolean(serviceRoleKey) && request.headers.get('authorization') === `Bearer ${serviceRoleKey}`;
 }
 
-function productionRepository(): ScanCleanupRepository {
+function productionRepository(): IncrementalCleanupRepository {
   const url = environmentValue('SUPABASE_URL');
   const serviceRoleKey = environmentValue('SUPABASE_SERVICE_ROLE_KEY');
   if (!url || !serviceRoleKey) throw new Error('Missing cleanup service configuration');

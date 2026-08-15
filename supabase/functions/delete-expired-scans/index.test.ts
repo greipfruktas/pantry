@@ -2,9 +2,11 @@ import assert from 'node:assert/strict';
 
 import {
   cleanupExpiredScans,
+  cleanupExpiredScansIncrementally,
   createDeleteExpiredScansHandler,
   type PhotoScanCleanupRecord,
   type ScanCleanupRepository,
+  type IncrementalCleanupRepository,
   type StoredScanObject,
 } from './index.ts';
 
@@ -16,10 +18,12 @@ const testCase: TestRegistrar = deno?.test ?? ((name, test) => {
 });
 
 const CUTOFF = new Date('2026-08-08T12:00:00.000Z');
+const EMPTY_UUID_CURSOR_FOR_TEST = '00000000-0000-0000-0000-000000000000';
 
-class MemoryCleanupRepository implements ScanCleanupRepository {
+class MemoryCleanupRepository implements ScanCleanupRepository, IncrementalCleanupRepository {
   readonly removedObjects: string[] = [];
   readonly removedRecords: string[] = [];
+  checkpoint = { objectCursor: '', scanCursor: '00000000-0000-0000-0000-000000000000' };
 
   constructor(
     readonly scans: PhotoScanCleanupRecord[],
@@ -28,6 +32,45 @@ class MemoryCleanupRepository implements ScanCleanupRepository {
 
   async listScans(): Promise<PhotoScanCleanupRecord[]> {
     return [...this.scans];
+  }
+
+  async loadCheckpoint() { return { ...this.checkpoint }; }
+
+  async listObjectPage(after: string, cutoff: Date, limit: number) {
+    return this.objects.filter((object) => object.path > after).sort((a, b) => a.path.localeCompare(b.path))
+      .slice(0, limit).map((object) => ({
+        path: object.path,
+        removable: !this.scans.some((scan) => scan.storagePath === object.path && new Date(scan.createdAt) >= cutoff)
+          && (new Date(object.createdAt ?? '') < cutoff
+            || this.scans.some((scan) => scan.storagePath === object.path && new Date(scan.createdAt) < cutoff)),
+      }));
+  }
+
+  async listScanPage(after: string, cutoff: Date, limit: number) {
+    return this.scans.filter((scan) => scan.id > after && new Date(scan.createdAt) < cutoff)
+      .sort((a, b) => a.id.localeCompare(b.id)).slice(0, limit).map((scan) => ({
+        id: scan.id,
+        removable: !this.objects.some((object) => object.path === scan.storagePath)
+          || this.scans.some((current) => current.storagePath === scan.storagePath && new Date(current.createdAt) >= cutoff),
+      }));
+  }
+
+  async saveCheckpoint(
+    checkpoint: { objectCursor: string; scanCursor: string },
+    expected = this.checkpoint,
+  ) {
+    if (this.checkpoint.objectCursor !== expected.objectCursor || this.checkpoint.scanCursor !== expected.scanCursor) {
+      return false;
+    }
+    this.checkpoint = { ...checkpoint };
+    return true;
+  }
+
+  async removeExpiredScanRecordsForPath(path: string, cutoff: Date): Promise<number> {
+    const ids = this.scans.filter((scan) => scan.storagePath === path && new Date(scan.createdAt) < cutoff)
+      .map((scan) => scan.id);
+    for (const id of ids) await this.removeScanRecord(id);
+    return ids.length;
   }
 
   async visitStorageObjects(visitor: (object: StoredScanObject) => Promise<void>): Promise<void> {
@@ -171,7 +214,7 @@ testCase('rejects retention configuration that can violate the 24-hour promise',
 
 testCase('returns a stable failure when cleanup cannot finish before its invocation deadline', async () => {
   const repository = new MemoryCleanupRepository([], []);
-  repository.listScans = () => new Promise(() => undefined);
+  repository.loadCheckpoint = () => new Promise(() => undefined);
   const response = await createDeleteExpiredScansHandler({
     authorize: () => true,
     cleanupTimeoutMs: 5,
@@ -202,6 +245,80 @@ testCase('continues cleanup after one object deletion fails without deleting its
   await assert.rejects(() => cleanupExpiredScans(repository, CUTOFF), /CLEANUP_PARTIAL_FAILURE/);
   assert.deepEqual(repository.removedObjects, ['owner-b/deleted.jpg']);
   assert.deepEqual(repository.removedRecords, ['deleted']);
+});
+
+testCase('checkpoints bounded pages so repeated runs make progress without global traversal', async () => {
+  const repository = new MemoryCleanupRepository(
+    [
+      { createdAt: '2026-08-07T08:00:00.000Z', id: '00000000-0000-0000-0000-000000000001', storagePath: 'a.jpg' },
+      { createdAt: '2026-08-07T08:00:00.000Z', id: '00000000-0000-0000-0000-000000000002', storagePath: 'b.jpg' },
+    ],
+    [
+      { createdAt: '2026-08-07T08:00:00.000Z', path: 'a.jpg' },
+      { createdAt: '2026-08-07T08:00:00.000Z', path: 'b.jpg' },
+    ],
+  );
+
+  assert.deepEqual(await cleanupExpiredScansIncrementally(repository, CUTOFF, 1), {
+    deletedObjects: 1, deletedRecords: 1,
+  });
+  assert.equal(repository.checkpoint.objectCursor, 'a.jpg');
+  assert.equal(repository.checkpoint.scanCursor, '00000000-0000-0000-0000-000000000002');
+  assert.deepEqual(await cleanupExpiredScansIncrementally(repository, CUTOFF, 1), {
+    deletedObjects: 1, deletedRecords: 1,
+  });
+  assert.deepEqual(repository.removedObjects, ['a.jpg', 'b.jpg']);
+  assert.deepEqual(repository.removedRecords, [
+    '00000000-0000-0000-0000-000000000001',
+    '00000000-0000-0000-0000-000000000002',
+  ]);
+});
+
+testCase('does not advance a page checkpoint when a deletion fails', async () => {
+  const repository = new MemoryCleanupRepository(
+    [{ createdAt: '2026-08-07T08:00:00.000Z', id: '00000000-0000-0000-0000-000000000001', storagePath: 'a.jpg' }],
+    [{ createdAt: '2026-08-07T08:00:00.000Z', path: 'a.jpg' }],
+  );
+  repository.removeStorageObject = async () => { throw new Error('transient'); };
+
+  await assert.rejects(() => cleanupExpiredScansIncrementally(repository, CUTOFF, 1), /CLEANUP_PARTIAL_FAILURE/);
+  assert.equal(repository.checkpoint.objectCursor, '');
+});
+
+testCase('does not advance the scan checkpoint when a row deletion fails', async () => {
+  const id = '00000000-0000-0000-0000-000000000001';
+  const repository = new MemoryCleanupRepository(
+    [{ createdAt: '2026-08-07T08:00:00.000Z', id, storagePath: 'missing.jpg' }],
+    [],
+  );
+  repository.removeScanRecord = async () => { throw new Error('transient'); };
+
+  await assert.rejects(() => cleanupExpiredScansIncrementally(repository, CUTOFF, 1), /CLEANUP_PARTIAL_FAILURE/);
+  assert.equal(repository.checkpoint.scanCursor, EMPTY_UUID_CURSOR_FOR_TEST);
+});
+
+testCase('deletes expired records with their object even when the scan cursor has passed them', async () => {
+  const id = '00000000-0000-0000-0000-000000000001';
+  const repository = new MemoryCleanupRepository(
+    [{ createdAt: '2026-08-07T08:00:00.000Z', id, storagePath: 'a.jpg' }],
+    [{ createdAt: '2026-08-07T08:00:00.000Z', path: 'a.jpg' }],
+  );
+  repository.checkpoint.scanCursor = 'ffffffff-ffff-ffff-ffff-ffffffffffff';
+
+  assert.deepEqual(await cleanupExpiredScansIncrementally(repository, CUTOFF, 1), {
+    deletedObjects: 1, deletedRecords: 1,
+  });
+  assert.deepEqual(repository.removedRecords, [id]);
+});
+
+testCase('rejects a stale checkpoint writer instead of rewinding concurrent progress', async () => {
+  const repository = new MemoryCleanupRepository([], []);
+  repository.saveCheckpoint = async (_checkpoint, expected) => {
+    assert.deepEqual(expected, { objectCursor: '', scanCursor: EMPTY_UUID_CURSOR_FOR_TEST });
+    return false;
+  };
+
+  await assert.rejects(() => cleanupExpiredScansIncrementally(repository, CUTOFF, 1), /CHECKPOINT_CONFLICT/);
 });
 
 testCase('keeps an object when a current record still references an expired record path', async () => {

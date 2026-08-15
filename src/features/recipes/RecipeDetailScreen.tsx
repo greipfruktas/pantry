@@ -5,7 +5,7 @@ import type { IngredientInput } from '@/src/domain/ingredients';
 import type { NutritionResult } from '@/src/domain/nutrition';
 import { scaleDecimal } from '@/src/domain/nutrition';
 import { GeneratedRecipeSchema, scaleRecipe, type GeneratedRecipe } from '@/src/domain/recipes';
-import { clearDraft, loadDraft, saveDraft, scheduleDraftSave } from '@/src/lib/persisted-drafts';
+import { clearDraft, loadDraft, saveDraft } from '@/src/lib/persisted-drafts';
 import { useDraftUnmountFlush } from '@/src/lib/use-draft-unmount-flush';
 import { tokens } from '@/src/theme/tokens';
 import { AppButton } from '@/src/ui/Button';
@@ -229,17 +229,9 @@ export function RecipeDetailScreen({
     latestDraft.current = { confirmationRevision, drafts, recipe, recipeId };
   }, [confirmationRevision, drafts, recipe, recipeId]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!draftReady || !ownerId || !recipe || draftRevision.current === 0) return;
-    const timeout = scheduleDraftSave(draftRevision, () => {
-      void saveDraft(draftName, {
-        confirmationRevision,
-        drafts,
-        recipe,
-        recipeId,
-      } satisfies PersistedGeneratedRecipeDraft, ownerId).catch(() => undefined);
-    });
-    return () => clearTimeout(timeout);
+    void saveDraft(draftName, latestDraft.current!, ownerId).catch(() => undefined);
   }, [confirmationRevision, draftName, draftReady, drafts, ownerId, recipe, recipeId]);
 
   useEffect(() => {

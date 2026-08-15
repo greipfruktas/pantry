@@ -1,6 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/react-native';
 import { StyleSheet } from 'react-native';
-import type { ComponentType } from 'react';
 import { expect, it, vi } from 'vitest';
 
 import { GenerationSettings } from './GenerationSettings';
@@ -34,10 +33,7 @@ it('provides a 44 point accessible switch target and toggles it', () => {
     minHeight: 44,
     minWidth: 44,
   }));
-  expect(view.UNSAFE_getByType('RCTSwitch' as unknown as ComponentType).props).toEqual(expect.objectContaining({
-    focusable: false,
-    tabIndex: -1,
-  }));
+  expect(view.toJSON()).not.toContainEqual(expect.objectContaining({ type: 'RCTSwitch' }));
 
   fireEvent.press(target);
   expect(onAllowOptionalChange).toHaveBeenCalledWith(true);

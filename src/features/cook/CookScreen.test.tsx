@@ -202,9 +202,10 @@ describe('CookScreen', () => {
     fireEvent.press(screen.getByLabelText('Add Egg'));
     fireEvent.press(screen.getByLabelText('Find recipes'));
     await waitFor(() => expect(drafts.clearDraft).toHaveBeenCalledWith('cook', 'user-1'));
+    const writesAfterClear = drafts.saveDraft.mock.calls.length;
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 175)); });
 
-    expect(drafts.saveDraft).toHaveBeenCalledTimes(1);
+    expect(drafts.saveDraft).toHaveBeenCalledTimes(writesAfterClear);
   });
 
   it('does not clear edits made while a successful generation is still pending', async () => {

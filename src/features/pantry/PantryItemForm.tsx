@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { StyleSheet, TextInput, View } from 'react-native';
 
-import { clearDraft, loadDraft, saveDraft, scheduleDraftSave } from '@/src/lib/persisted-drafts';
+import { clearDraft, loadDraft, saveDraft } from '@/src/lib/persisted-drafts';
 import { useDraftUnmountFlush } from '@/src/lib/use-draft-unmount-flush';
 import { tokens } from '@/src/theme/tokens';
 import { AppButton } from '@/src/ui/Button';
@@ -89,12 +89,9 @@ export function PantryItemForm({
     return () => { active = false; };
   }, [draftName, ownerId]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!draftReady || !draftName || !ownerId || draftRevision.current === 0) return;
-    const timeout = scheduleDraftSave(draftRevision, () => {
-      void saveDraft(draftName, { name, quantity, unit }, ownerId).catch(() => undefined);
-    });
-    return () => clearTimeout(timeout);
+    void saveDraft(draftName, { name, quantity, unit }, ownerId).catch(() => undefined);
   }, [draftName, draftReady, name, ownerId, quantity, unit]);
 
   async function submit() {

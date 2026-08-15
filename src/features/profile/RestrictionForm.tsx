@@ -1,13 +1,14 @@
-import { useEffect, useRef, useState } from 'react';
-import { Pressable, StyleSheet, Switch, TextInput, View } from 'react-native';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Pressable, StyleSheet, TextInput, View } from 'react-native';
 
 import { normalizeIngredientName } from '@/src/domain/ingredients';
-import { clearDraft, loadDraft, saveDraft, scheduleDraftSave } from '@/src/lib/persisted-drafts';
+import { clearDraft, loadDraft, saveDraft } from '@/src/lib/persisted-drafts';
 import { useDraftUnmountFlush } from '@/src/lib/use-draft-unmount-flush';
 import { tokens } from '@/src/theme/tokens';
 import { AppButton } from '@/src/ui/Button';
 import { ErrorState } from '@/src/ui/ErrorState';
 import { AppText } from '@/src/ui/Text';
+import { SwitchDecoration } from '@/src/ui/SwitchDecoration';
 import type { ProfileRestrictions } from './profile-repository';
 
 const COMMON_ALLERGENS = ['Peanut', 'Tree nut', 'Milk', 'Egg', 'Soy', 'Wheat', 'Fish', 'Shellfish'];
@@ -90,16 +91,13 @@ export function RestrictionForm({
     return () => { active = false; };
   }, [draftName, ownerId]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!draftReady || !draftName || !ownerId || draftRevision.current === 0) return;
-    const timeout = scheduleDraftSave(draftRevision, () => {
-      void saveDraft(draftName, {
-        allergens: [...allergens],
-        customAllergy,
-        dietaryPreferences: [...dietaryPreferences],
-      }, ownerId).catch(() => undefined);
-    });
-    return () => clearTimeout(timeout);
+    void saveDraft(draftName, {
+      allergens: [...allergens],
+      customAllergy,
+      dietaryPreferences: [...dietaryPreferences],
+    }, ownerId).catch(() => undefined);
   }, [allergens, customAllergy, dietaryPreferences, draftName, draftReady, ownerId]);
 
   async function submit() {
@@ -245,14 +243,7 @@ function ToggleRow({ checked, label, onPress }: { checked: boolean; label: strin
         onPress={onPress}
         style={[styles.switchTarget, focused && styles.focused]}
       >
-        <View
-          accessibilityElementsHidden
-          aria-hidden
-          importantForAccessibility="no-hide-descendants"
-          style={styles.switchDecoration}
-        >
-          <Switch focusable={false} tabIndex={-1} value={checked} />
-        </View>
+        <SwitchDecoration checked={checked} />
       </Pressable>
     </View>
   );
@@ -313,7 +304,6 @@ const styles = StyleSheet.create({
     gap: tokens.spacing.small,
     padding: tokens.spacing.medium,
   },
-  switchDecoration: { pointerEvents: 'none' },
   switchTarget: {
     alignItems: 'center',
     justifyContent: 'center',

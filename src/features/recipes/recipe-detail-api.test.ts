@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { recipeFixture } from '@/src/domain/test-fixtures';
 import { calculateRecipeNutrition, loadGeneratedRecipe } from './recipe-detail-api';
+import { userFacingError } from '@/src/lib/error-copy';
 
 const supabaseDouble = vi.hoisted(() => ({
   eq: vi.fn(),
@@ -69,7 +70,8 @@ describe('recipe detail API', () => {
       }),
     });
 
-    await expect(calculateRecipeNutrition([{ amount: 1, name: 'egg' }], 1))
-      .rejects.toThrow('RATE_LIMITED');
+    const error = await calculateRecipeNutrition([{ amount: 1, name: 'egg' }], 1)
+      .then(() => null, (caught) => caught);
+    expect(userFacingError(error).code).toBe('RATE_LIMITED');
   });
 });

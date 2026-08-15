@@ -34,10 +34,17 @@ keys, or photo bytes. Authentication forms deliberately do not use persisted dra
   closed for larger or invalid values.
 - `delete-expired-scans` is an owner-independent maintenance function authenticated only with the
   deployment's service-role bearer token. Schedule it at least hourly and alert on missed runs.
-- Cleanup keyset-pages scan records and Storage metadata directly (independent of folder depth), deletes
-  objects for expired records, deletes retention-expired orphan objects, and only then deletes
-  expired records. A path still referenced by a current record is retained. Current records and
-  current unreferenced objects are left untouched. Repeating a successful cleanup is idempotent.
+- Cleanup processes one bounded, durable-checkpointed keyset page of scan records and Storage
+  metadata per invocation (independent of folder depth). For each removable path it deletes the
+  matching expired records before deleting the Storage object, so a failed object deletion remains
+  discoverable on retry; it also removes retention-expired orphan objects and independently clears
+  expired rows whose object is already absent. A path still referenced by a current record is
+  retained. Current records and current unreferenced objects are left untouched. Repeating a
+  successful cleanup is idempotent.
+- Schedule frequently enough that a complete checkpoint cycle fits inside the one-hour margin
+  between the 23-hour cutoff and the 24-hour promise. At the default 1,000-object/1,000-row page,
+  monitor backlog and cursor-cycle duration and increase invocation frequency before a cycle reaches
+  one hour; alert on partial failures or stalled cursors.
 - Cleanup or Storage deletion failures return a stable error and leave records available for a
   later retry; application logs do not include owner object paths.
 

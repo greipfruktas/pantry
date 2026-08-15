@@ -92,18 +92,20 @@ test('syncs cooking history and favorites between two authenticated devices', as
     await Promise.all([firstDevice.goto('/recipes'), secondDevice.goto('/recipes')]);
     await expect(firstDevice.getByRole('heading', { name: 'Cooking history' })).toBeVisible();
     await expect(secondDevice.getByText('No favorites yet.')).toBeVisible();
+    await expect(secondDevice.getByText('No cooked recipes yet.')).toBeVisible();
 
-    await firstDevice.goto(`/recipe/${recipeId}`);
-    await firstDevice.getByRole('button', { name: 'Mark as cooked' }).click();
-    await expect(firstDevice.getByText('Added to cooking history.')).toBeVisible();
+    await firstDevice.goto(`/recipe/${recipeId}?saved=1`);
+    await firstDevice.getByRole('button', { name: 'Mark cooked' }).click();
+    await expect(firstDevice.getByText('Cooked today')).toBeVisible();
     await firstDevice.getByRole('button', { name: 'Add to favorites' }).click();
     await expect(firstDevice.getByRole('button', { name: 'Remove from favorites' })).toBeVisible();
 
     await secondDevice.reload();
-    await expect(secondDevice.getByRole('heading', { name: 'Cooking history' })).toBeVisible();
+    const history = secondDevice.getByRole('region', { name: 'Cooking history' });
+    await expect(history.getByRole('heading', { name: 'Cooking history' })).toBeVisible();
     await expect(secondDevice.getByRole('heading', { name: 'Favorites' })).toBeVisible();
-    await expect(secondDevice.getByRole('button', { name: 'Open Shared tomato plate' }).first()).toBeVisible();
-    await secondDevice.getByRole('button', { name: 'Open Shared tomato plate' }).first().click();
+    await expect(history.getByRole('button', { name: 'Open Shared tomato plate' })).toBeVisible();
+    await history.getByRole('button', { name: 'Open Shared tomato plate' }).click();
     await secondDevice.getByRole('button', { name: 'Remove from favorites' }).click();
     await expect(secondDevice.getByRole('button', { name: 'Add to favorites' })).toBeVisible();
 

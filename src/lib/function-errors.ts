@@ -1,6 +1,24 @@
 const MAX_ERROR_BYTES = 8_192;
 const ERROR_TIMEOUT_MS = 1_000;
 
+export class FunctionApiError extends Error {
+  constructor(readonly code: string) {
+    super(code);
+    this.name = 'FunctionApiError';
+  }
+}
+
+export function functionTransportCode(error: unknown): 'NETWORK_UNAVAILABLE' | 'PROVIDER_UNAVAILABLE' {
+  const message = error instanceof Error ? error.message.toLowerCase() : '';
+  return (typeof navigator !== 'undefined' && navigator.onLine === false)
+    || message.includes('network request failed')
+    || message.includes('failed to fetch')
+    || message.includes('failed to send a request to the edge function')
+    || message.includes('networkerror')
+    ? 'NETWORK_UNAVAILABLE'
+    : 'PROVIDER_UNAVAILABLE';
+}
+
 async function readBounded(response: Response): Promise<unknown> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), ERROR_TIMEOUT_MS);

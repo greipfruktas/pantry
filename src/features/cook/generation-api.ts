@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 import { GeneratedRecipeSchema, type GeneratedRecipe } from '@/src/domain/recipes';
 import { supabase } from '@/src/lib/supabase';
-import { functionErrorCode, withFunctionDeadline } from '@/src/lib/function-errors';
+import { functionErrorCode, functionTransportCode, withFunctionDeadline } from '@/src/lib/function-errors';
 import type { CookDraft } from './CookScreen';
 
 const GenerationResponseSchema = z.object({
@@ -13,6 +13,7 @@ const GenerationResponseSchema = z.object({
 const GenerationErrorCodeSchema = z.enum([
   'AUTH_REQUIRED',
   'INVALID_INPUT',
+  'NETWORK_UNAVAILABLE',
   'UNSAFE_RECIPE',
   'PROVIDER_UNAVAILABLE',
   'RATE_LIMITED',
@@ -43,13 +44,14 @@ export async function generateRecipes(draft: CookDraft): Promise<GenerationResul
       },
       signal,
     }));
-  } catch {
-    throw new GenerationApiError('PROVIDER_UNAVAILABLE');
+  } catch (error) {
+    throw new GenerationApiError(functionTransportCode(error));
   }
   const { data, error } = result;
 
   if (error) {
-    const code = GenerationErrorCodeSchema.safeParse(await functionErrorCode(error, data));
+    const parsedCode = await functionErrorCode(error, data) ?? functionTransportCode(error);
+    const code = GenerationErrorCodeSchema.safeParse(parsedCode);
     throw new GenerationApiError(code.success ? code.data : 'PROVIDER_UNAVAILABLE');
   }
 

@@ -6,6 +6,10 @@ const migration = readFileSync(
   resolve(process.cwd(), 'supabase/migrations/202608090002_storage_cleanup_listing.sql'),
   'utf8',
 );
+const incrementalMigration = readFileSync(
+  resolve(process.cwd(), 'supabase/migrations/202608090003_incremental_scan_cleanup.sql'),
+  'utf8',
+);
 
 describe('storage cleanup keyset migration', () => {
   it('exposes ordered bounded pages only to the service role', () => {
@@ -18,5 +22,13 @@ describe('storage cleanup keyset migration', () => {
   it('scopes every page to the private food scan bucket and optional owner prefix', () => {
     expect(migration).toContain("objects.bucket_id = 'food-scans'");
     expect(migration).toMatch(/owner_prefix is null or objects\.name like owner_prefix \|\| '\/%'/iu);
+  });
+
+  it('provides service-only durable cursors and bounded retention candidate pages', () => {
+    expect(incrementalMigration).toContain('create table public.photo_scan_cleanup_state');
+    expect(incrementalMigration).toMatch(/object_cursor text not null[\s\S]*scan_cursor uuid not null/iu);
+    expect(incrementalMigration).toContain('list_food_scan_cleanup_objects_page');
+    expect(incrementalMigration).toContain('list_expired_scan_cleanup_page');
+    expect(incrementalMigration).toMatch(/grant select, update on table public\.photo_scan_cleanup_state to service_role/iu);
   });
 });

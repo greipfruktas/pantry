@@ -1,7 +1,8 @@
-import { Pressable, StyleSheet, Switch, TextInput, View } from 'react-native';
+import { Pressable, StyleSheet, TextInput, View } from 'react-native';
 
 import { tokens } from '@/src/theme/tokens';
 import { AppText } from '@/src/ui/Text';
+import { SwitchDecoration } from '@/src/ui/SwitchDecoration';
 
 export interface GenerationSettingsProps {
   allowOptional: boolean;
@@ -40,14 +41,7 @@ export function GenerationSettings({
           onPress={() => onAllowOptionalChange(!allowOptional)}
           style={styles.switchTarget}
         >
-          <View
-            accessibilityElementsHidden
-            aria-hidden
-            importantForAccessibility="no-hide-descendants"
-            style={styles.switchDecoration}
-          >
-            <Switch focusable={false} tabIndex={-1} value={allowOptional} />
-          </View>
+          <SwitchDecoration checked={allowOptional} />
         </Pressable>
       </View>
     </View>
@@ -81,5 +75,4 @@ const styles = StyleSheet.create({
     minHeight: 44,
     minWidth: 44,
   },
-  switchDecoration: { pointerEvents: 'none' },
 });

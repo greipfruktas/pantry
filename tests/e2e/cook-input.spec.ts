@@ -69,3 +69,11 @@ test('keeps the primary input within the viewport', async ({ page }) => {
   expect(overflow).toBeLessThanOrEqual(1);
   await expect(page.getByRole('button', { name: 'Find recipes' })).toBeVisible();
 });
+
+test('durably saves an edit before an immediate hard reload', async ({ page }) => {
+  await page.getByLabel('Add ingredient').fill('Egg');
+  await page.getByRole('button', { name: 'Add Egg' }).click();
+  await page.reload();
+
+  await expect(page.getByRole('button', { name: 'Remove Egg' })).toBeVisible();
+});

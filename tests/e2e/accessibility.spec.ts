@@ -44,7 +44,23 @@ test.beforeEach(async ({ context, page }) => {
       status: 429,
     });
   });
+  await page.route('**/rest/v1/allergy_exclusions**', (route) => route.fulfill({
+    contentType: 'application/json', json: [], status: 200,
+  }));
+  await page.route('**/rest/v1/dietary_preferences**', (route) => route.fulfill({
+    contentType: 'application/json', json: [], status: 200,
+  }));
   await page.goto('/cook');
+});
+
+test('uses one DOM-focusable control per profile restriction switch', async ({ page }) => {
+  await page.goto('/profile');
+  await expect(page.getByRole('heading', { name: 'Profile' })).toBeVisible();
+  await expect(page.getByRole('switch', { name: 'Peanut' })).toBeVisible();
+  await expect(page.locator('input[type="checkbox"]')).toHaveCount(0);
+  await page.getByRole('switch', { name: 'Peanut' }).focus();
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('switch', { name: 'Tree nut' })).toBeFocused();
 });
 
 test('exposes screen-reader names, logical keyboard order, focused errors, and offline status', async ({ context, page }) => {
@@ -53,6 +69,10 @@ test('exposes screen-reader names, logical keyboard order, focused errors, and o
   await expect(ingredient).toBeVisible();
   await expect(page.getByLabel('Servings')).toHaveValue('1');
   await expect(page.getByRole('switch', { name: 'Allow optional ingredients' })).not.toBeChecked();
+  await expect(page.locator('input[type="checkbox"]')).toHaveCount(0);
+  await page.getByLabel('Servings').focus();
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('switch', { name: 'Allow optional ingredients' })).toBeFocused();
 
   await ingredient.fill('Egg');
   await ingredient.focus();

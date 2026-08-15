@@ -50,6 +50,12 @@ export function scheduleDraftSave(
 
 export async function saveDraft<T>(name: string, draft: T, ownerId?: string): Promise<void> {
   const serialized = JSON.stringify(draft);
+  if (ownerId && typeof window !== 'undefined' && window.localStorage) {
+    if (!retiredOwners.has(ownerId)) {
+      window.localStorage.setItem(draftStorageKey(ownerId, name), serialized);
+    }
+    return;
+  }
   await serializeStorageOperation(async () => {
     const resolvedOwnerId = ownerId || await authenticatedOwnerId();
     if (retiredOwners.has(resolvedOwnerId)) return;
@@ -75,6 +81,10 @@ export async function loadDraft<T>(name: string, ownerId?: string): Promise<T | 
 }
 
 export async function clearDraft(name: string, ownerId?: string): Promise<void> {
+  if (ownerId && typeof window !== 'undefined' && window.localStorage) {
+    window.localStorage.removeItem(draftStorageKey(ownerId, name));
+    return;
+  }
   await serializeStorageOperation(async () => {
     await AsyncStorage.removeItem(await storageKey(name, ownerId));
   });
@@ -85,6 +95,14 @@ export async function clearAllDrafts(
   options: ClearAllDraftOptions = {},
 ): Promise<void> {
   if (options.preventFutureWrites) retiredOwners.add(ownerId);
+  if (typeof window !== 'undefined' && window.localStorage) {
+    const ownerPrefix = `${DRAFT_KEY_PREFIX}/${encodeURIComponent(ownerId)}/`;
+    const keys = Array.from({ length: window.localStorage.length }, (_value, index) => (
+      window.localStorage.key(index)
+    )).filter((key): key is string => Boolean(key?.startsWith(ownerPrefix)));
+    for (const key of keys) window.localStorage.removeItem(key);
+    return;
+  }
   await serializeStorageOperation(async () => {
     const ownerPrefix = `${DRAFT_KEY_PREFIX}/${encodeURIComponent(ownerId)}/`;
     const keys = (await AsyncStorage.getAllKeys()).filter((key) => key.startsWith(ownerPrefix));

@@ -58,14 +58,14 @@ export function RecipeListScreen({
         <AppText accessibilityRole="alert">We couldn’t load your recipes.</AppText>
       ) : null}
 
-      <View style={styles.section}>
+      <View aria-label="Favorites" role="region" style={styles.section}>
         <AppText accessibilityRole="header" variant="label">Favorites</AppText>
         {favorites.length === 0
           ? <AppText color="muted">No favorites yet.</AppText>
           : favorites.map((recipe) => <RecipeCard key={recipe.id} onOpen={onOpenRecipe} recipe={recipe} />)}
       </View>
 
-      <View style={styles.section}>
+      <View aria-label="Cooking history" role="region" style={styles.section}>
         <AppText accessibilityRole="header" variant="label">Cooking history</AppText>
         {history.length === 0
           ? <AppText color="muted">No cooked recipes yet.</AppText>

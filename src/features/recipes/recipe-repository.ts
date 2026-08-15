@@ -2,7 +2,7 @@ import { UserRecipeSchema, type UserRecipe } from '@/src/domain/recipes';
 import { NutritionResultSchema } from '@/src/domain/nutrition';
 import type { Json } from '@/src/lib/supabase';
 import { supabase } from '@/src/lib/supabase';
-import { functionErrorCode, withFunctionDeadline } from '@/src/lib/function-errors';
+import { FunctionApiError, functionErrorCode, functionTransportCode, withFunctionDeadline } from '@/src/lib/function-errors';
 
 export const RECIPE_CONFLICT = 'RECIPE_CONFLICT' as const;
 
@@ -59,10 +59,12 @@ export async function recalculateUserRecipeNutrition(
     result = await withFunctionDeadline((signal) => supabase.functions.invoke('calculate-nutrition', {
       body: { recipeId, version }, signal,
     }));
-  } catch { throw new Error('NUTRITION_UNAVAILABLE'); }
+  } catch (error) { throw new FunctionApiError(functionTransportCode(error)); }
   const { data, error } = result;
-  if (error) throw new Error(await functionErrorCode(error, data) ?? 'NUTRITION_UNAVAILABLE');
-  if (!NutritionResultSchema.safeParse(data).success) throw new Error('NUTRITION_UNAVAILABLE');
+  if (error) throw new FunctionApiError(
+    await functionErrorCode(error, data) ?? functionTransportCode(error),
+  );
+  if (!NutritionResultSchema.safeParse(data).success) throw new FunctionApiError('PROVIDER_UNAVAILABLE');
   return await getUserRecipe(recipeId);
 }
 

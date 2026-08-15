@@ -257,6 +257,7 @@ describe('PhotoInput on native', () => {
 
     expect(screen.queryByLabelText('Cancel photo attempt')).toBeNull();
     expect(screen.getByLabelText('Take a photo')).toBeTruthy();
+    await waitFor(() => expect(native.setAccessibilityFocus).toHaveBeenCalledWith(42));
     await act(async () => capture.resolve({
       assets: [{ height: 1_200, uri: 'file://late.jpg', width: 2_400 }],
       canceled: false,

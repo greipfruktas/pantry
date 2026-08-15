@@ -43,4 +43,12 @@ describe('generation API errors', () => {
     await rejection;
     vi.useRealTimers();
   });
+
+  it('maps an offline invocation failure to the actionable network code', async () => {
+    vi.mocked(supabase.functions.invoke).mockRejectedValue(
+      new Error('Failed to send a request to the Edge Function'),
+    );
+
+    await expect(generateRecipes(draft)).rejects.toEqual(new GenerationApiError('NETWORK_UNAVAILABLE'));
+  });
 });

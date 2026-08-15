@@ -10,7 +10,7 @@ import {
 
 import type { IngredientInput } from '@/src/domain/ingredients';
 import type { UserRecipe } from '@/src/domain/recipes';
-import { clearDraft, loadDraft, saveDraft, scheduleDraftSave } from '@/src/lib/persisted-drafts';
+import { clearDraft, loadDraft, saveDraft } from '@/src/lib/persisted-drafts';
 import { useDraftUnmountFlush } from '@/src/lib/use-draft-unmount-flush';
 import { NutritionPanel } from './NutritionPanel';
 import { tokens } from '@/src/theme/tokens';
@@ -207,20 +207,9 @@ export function RecipeEditor({
     return () => { active = false; };
   }, [draftName, ownerId, recipe.id]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!draftReady || !ownerId || draftRevisionRef.current === 0) return;
-    const timeout = scheduleDraftSave(draftRevisionRef, () => {
-      void saveDraft(draftName, {
-        baseVersion: persisted.version,
-        ingredients,
-        notes,
-        recipeId: recipe.id,
-        servings,
-        steps,
-        title,
-      }, ownerId).catch(() => undefined);
-    });
-    return () => clearTimeout(timeout);
+    void saveDraft(draftName, latestDraft.current, ownerId).catch(() => undefined);
   }, [draftName, draftReady, ingredients, notes, ownerId, persisted.version, recipe.id, servings, steps, title]);
 
   useEffect(() => {

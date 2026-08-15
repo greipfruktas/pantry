@@ -122,7 +122,8 @@ toolchain are release-gate prerequisites.
 - [ ] Apply every tracked migration to the target Supabase project and run every pgTAP suite against
   that exact schema. Web/iOS/Android builds must point to this same project/version.
 - [ ] Configure a secret-bearing server scheduler to POST `delete-expired-scans` at least hourly;
-  alert on non-2xx results and on a missed 24-hour deletion deadline.
+  verify a complete durable-cursor cycle stays below the one-hour retention margin at production
+  volume, and alert on non-2xx results, stalled cursors/backlog, or a missed 24-hour deadline.
 - [ ] Verify the `food-scans` bucket is private and production RLS/storage policies reject
   cross-owner reads/writes/deletes. Confirm the deletion tombstone trigger remains installed after
   applying Storage service upgrades.
