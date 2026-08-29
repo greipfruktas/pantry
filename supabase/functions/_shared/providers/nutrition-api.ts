@@ -14,7 +14,7 @@ import type { IngredientInput } from '../../../../src/domain/ingredients.ts';
 import { z } from 'zod';
 
 const DEFAULT_TIMEOUT_MS = 10_000;
-const DEFAULT_MAX_RESPONSE_BYTES = 32_768;
+const DEFAULT_MAX_RESPONSE_BYTES = 262_144;
 
 export interface NutritionApiProviderOptions {
   apiKey: string;
@@ -59,7 +59,10 @@ export class NutritionApiProvider implements NutritionProvider {
       let grams: number | null = null;
       if (normalizedUnit === 'g' || normalizedUnit === 'gram' || normalizedUnit === 'grams') {
         grams = ingredient.amount ?? null;
-      } else if (normalizedUnit && ['ml', 'milliliter', 'milliliters', 'millilitre', 'millilitres', 'pcs', 'pc', 'piece', 'pieces', 'each'].includes(normalizedUnit)) {
+      } else if (normalizedUnit && [
+        ...Object.keys(volumeMillilitres),
+        'pcs', 'pc', 'piece', 'pieces', 'each',
+      ].includes(normalizedUnit)) {
         const detailsUrl = `${baseUrl}/food/${food.fdcId}?api_key=${encodeURIComponent(this.options.apiKey)}`;
         const detailsPayload = await this.fetchJson(detailsUrl, {
           method: 'GET', signal: controller.signal,
@@ -205,11 +208,13 @@ function gramsFromPortions(
   unit: string,
   portions: z.infer<typeof UsdaPortionSchema>[],
 ): number | null {
-  if (unit === 'ml' || unit.startsWith('milli')) {
+  const requestedUnitMillilitres = volumeMillilitres[unit];
+  if (requestedUnitMillilitres) {
+    const requestedMillilitres = amount * requestedUnitMillilitres;
     for (const portion of portions) {
       const label = `${portion.measureUnit?.name ?? ''} ${portion.modifier ?? ''}`.trim().toLowerCase();
       const volume = Object.entries(volumeMillilitres).find(([name]) => label.includes(name))?.[1];
-      if (volume) return amount * portion.gramWeight / (portion.amount * volume);
+      if (volume) return requestedMillilitres * portion.gramWeight / (portion.amount * volume);
     }
     return null;
   }

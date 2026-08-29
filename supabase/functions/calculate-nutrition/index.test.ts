@@ -292,6 +292,53 @@ testCase('USDA adapter treats a missing portion detail as an unmatched ingredien
   assert.equal(await provider.match({ amount: 2, name: 'egg', unit: 'pcs' }), null);
 });
 
+testCase('USDA adapter accepts a bounded full search response larger than the old 32 KB ceiling', async () => {
+  const provider = new NutritionApiProvider({
+    apiKey: 'server-secret',
+    endpoint: 'https://api.nal.usda.gov/fdc/v1',
+    fetcher: async () => Response.json({
+      padding: 'x'.repeat(40_000),
+      foods: [{
+        dataType: 'Foundation',
+        description: 'Rice, white, cooked',
+        fdcId: 1,
+        foodNutrients: [
+          { nutrientId: 1008, unitName: 'KCAL', value: 130 },
+          { nutrientId: 1003, unitName: 'G', value: 2.7 },
+          { nutrientId: 1005, unitName: 'G', value: 28 },
+          { nutrientId: 1004, unitName: 'G', value: 0.3 },
+        ],
+      }],
+    }),
+  });
+
+  assert.equal((await provider.match({ amount: 100, name: 'rice', unit: 'g' }))?.grams, 100);
+});
+
+testCase('USDA adapter converts legacy cup quantities without allowing new recipes to emit cups', async () => {
+  const provider = new NutritionApiProvider({
+    apiKey: 'server-secret',
+    endpoint: 'https://api.nal.usda.gov/fdc/v1',
+    fetcher: async (input) => String(input).includes('/foods/search')
+      ? Response.json({ foods: [{
+        dataType: 'Foundation',
+        description: 'Rice, white, cooked',
+        fdcId: 1,
+        foodNutrients: [
+          { nutrientId: 1008, unitName: 'KCAL', value: 130 },
+          { nutrientId: 1003, unitName: 'G', value: 2.7 },
+          { nutrientId: 1005, unitName: 'G', value: 28 },
+          { nutrientId: 1004, unitName: 'G', value: 0.3 },
+        ],
+      }] })
+      : Response.json({
+        foodPortions: [{ amount: 1, gramWeight: 185, measureUnit: { name: 'cup' } }],
+      }),
+  });
+
+  assert.equal((await provider.match({ amount: 2, name: 'rice', unit: 'cup' }))?.grams, 370);
+});
+
 testCase('fails closed before JSON serialization for extreme matches and oversized final totals', async () => {
   const extremeResponse = await handlerWith(providerMatching(async () => ({
     grams: Number.MAX_VALUE,
