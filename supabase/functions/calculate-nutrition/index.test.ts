@@ -370,6 +370,27 @@ testCase('USDA adapter converts legacy cup quantities without allowing new recip
   assert.equal((await provider.match({ amount: 2, name: 'rice', unit: 'cup' }))?.grams, 370);
 });
 
+testCase('USDA adapter accepts a bounded portion response larger than the search ceiling', async () => {
+  const nutrients = [
+    { nutrientId: 1008, value: 130 },
+    { nutrientId: 1003, value: 2.7 },
+    { nutrientId: 1005, value: 28 },
+    { nutrientId: 1004, value: 0.3 },
+  ];
+  const provider = new NutritionApiProvider({
+    apiKey: 'server-secret',
+    endpoint: 'https://api.nal.usda.gov/fdc/v1',
+    fetcher: async (input) => String(input).includes('/foods/search')
+      ? Response.json({ foods: [{ description: 'Rice, cooked', fdcId: 168878, foodNutrients: nutrients }] })
+      : Response.json({
+        foodPortions: [{ amount: 1, gramWeight: 185, measureUnit: { name: 'cup' } }],
+        padding: 'x'.repeat(300_000),
+      }),
+  });
+
+  assert.equal((await provider.match({ amount: 1, name: 'rice', unit: 'cup' }))?.grams, 185);
+});
+
 testCase('fails closed before JSON serialization for extreme matches and oversized final totals', async () => {
   const extremeResponse = await handlerWith(providerMatching(async () => ({
     grams: Number.MAX_VALUE,

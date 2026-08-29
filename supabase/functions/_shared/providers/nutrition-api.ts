@@ -15,6 +15,7 @@ import { z } from 'zod';
 
 const DEFAULT_TIMEOUT_MS = 10_000;
 const DEFAULT_MAX_RESPONSE_BYTES = 262_144;
+const DEFAULT_MAX_DETAILS_RESPONSE_BYTES = 1_048_576;
 
 export interface NutritionApiProviderOptions {
   apiKey: string;
@@ -72,7 +73,7 @@ export class NutritionApiProvider implements NutritionProvider {
         const detailsUrl = `${baseUrl}/food/${food.fdcId}?api_key=${encodeURIComponent(this.options.apiKey)}&nutrients=203%2C204%2C205%2C208`;
         const detailsPayload = await this.fetchJson(detailsUrl, {
           method: 'GET', signal: controller.signal,
-        }, controller);
+        }, controller, DEFAULT_MAX_DETAILS_RESPONSE_BYTES);
         if (detailsPayload === null) return null;
         const details = UsdaDetailsSchema.safeParse(detailsPayload);
         if (!details.success) throw new NutritionProviderError('INVALID_OUTPUT');
@@ -100,6 +101,7 @@ export class NutritionApiProvider implements NutritionProvider {
     input: RequestInfo | URL,
     init: RequestInit,
     controller: AbortController,
+    maxResponseBytes = this.options.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES,
   ): Promise<unknown> {
     const response = await withAbort(this.fetcher(input, init), controller.signal);
     if (response.status === 404) {
@@ -117,7 +119,7 @@ export class NutritionApiProvider implements NutritionProvider {
       text = await readBoundedBody(
         response.body,
         response.headers.get('content-length'),
-        this.options.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES,
+        maxResponseBytes,
         controller.signal,
       );
     } catch (error) {
