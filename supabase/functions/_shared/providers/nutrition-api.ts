@@ -40,7 +40,7 @@ export class NutritionApiProvider implements NutritionProvider {
       const searchPayload = await this.fetchJson(searchUrl, {
         body: JSON.stringify({
           dataType: ['Foundation', 'SR Legacy', 'Survey (FNDDS)'],
-          pageSize: 10,
+          pageSize: 3,
           query: ingredient.name,
         }),
         headers: { 'content-type': 'application/json' },

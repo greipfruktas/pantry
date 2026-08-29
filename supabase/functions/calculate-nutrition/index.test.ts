@@ -183,6 +183,7 @@ testCase('USDA adapter converts piece portions to grams and reads macro nutrient
   assert.equal(requests.length, 2);
   assert.equal(new URL(requests[0]!.url).searchParams.get('api_key'), 'server-secret');
   assert.equal(requests[0]!.headers.get('authorization'), null);
+  assert.equal((await requests[0]!.json() as { pageSize: number }).pageSize, 3);
 });
 
 testCase('USDA adapter converts millilitres through a USDA volume portion', async () => {
