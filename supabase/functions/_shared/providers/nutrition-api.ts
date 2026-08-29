@@ -69,7 +69,7 @@ export class NutritionApiProvider implements NutritionProvider {
         ...Object.keys(volumeMillilitres),
         'pcs', 'pc', 'piece', 'pieces', 'each',
       ].includes(normalizedUnit)) {
-        const detailsUrl = `${baseUrl}/food/${food.fdcId}?api_key=${encodeURIComponent(this.options.apiKey)}`;
+        const detailsUrl = `${baseUrl}/food/${food.fdcId}?api_key=${encodeURIComponent(this.options.apiKey)}&nutrients=203%2C204%2C205%2C208`;
         const detailsPayload = await this.fetchJson(detailsUrl, {
           method: 'GET', signal: controller.signal,
         }, controller);

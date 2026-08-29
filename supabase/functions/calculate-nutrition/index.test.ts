@@ -181,6 +181,7 @@ testCase('USDA adapter converts piece portions to grams and reads macro nutrient
     sourceName: 'Egg, whole, raw',
   });
   assert.equal(requests.length, 2);
+  assert.equal(new URL(requests[1]!.url).searchParams.get('nutrients'), '203,204,205,208');
   assert.equal(new URL(requests[0]!.url).searchParams.get('api_key'), 'server-secret');
   assert.equal(requests[0]!.headers.get('authorization'), null);
   assert.equal((await requests[0]!.json() as { pageSize: number }).pageSize, 3);
