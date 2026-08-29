@@ -128,6 +128,10 @@ toolchain are release-gate prerequisites.
   `RECIPE_AI_API_URL=https://api.groq.com/openai/v1/chat/completions` and
   `RECIPE_AI_MODEL=openai/gpt-oss-120b`. Enter `RECIPE_AI_API_KEY` directly in Supabase Edge
   Function secrets and never commit it.
+- [ ] Configure USDA FoodData Central nutrition with
+  `NUTRITION_API_URL=https://api.nal.usda.gov/fdc/v1`. Enter the personal data.gov key directly
+  as `NUTRITION_API_KEY` in Supabase Edge Function secrets; never use `DEMO_KEY` in production or
+  commit the key.
 - [ ] Confirm `RECIPE_AI_API_KEY` exists only as a Supabase secret and the project remains on
   Groq's Free plan.
 - [ ] Optional retention override: `PHOTO_SCAN_RETENTION_HOURS` (default `23`, positive maximum

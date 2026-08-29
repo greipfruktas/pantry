@@ -94,6 +94,17 @@ describe('validateRecipeCandidate', () => {
     expect(() => validateRecipeCandidate(recipeFixture({ ingredients: ['egg', 'oil'] }), request))
       .toThrow('UNAVAILABLE_INGREDIENT:oil');
   });
+
+  it('accepts only metric or piece units in generated recipes', () => {
+    const request = requestFixture({ available: ['egg'] });
+
+    expect(() => validateRecipeCandidate(recipeFixture({
+      ingredients: [{ name: 'egg', amount: 1, unit: 'cup' }],
+    }), request)).toThrow('UNSUPPORTED_GENERATED_UNIT:cup');
+    expect(validateRecipeCandidate(recipeFixture({
+      ingredients: [{ name: 'egg', amount: 2, unit: 'pcs' }],
+    }), request).ingredients[0]?.unit).toBe('pcs');
+  });
 });
 
 describe('scaleRecipe', () => {

@@ -34,6 +34,9 @@ export function validateRecipeCandidate(candidate: unknown, request: GenerationR
 
   for (const ingredient of recipe.ingredients) {
     const normalizedName = normalizeIngredientName(ingredient.name);
+    if (ingredient.unit && !['g', 'ml', 'pcs'].includes(ingredient.unit.toLowerCase())) {
+      throw new Error(`UNSUPPORTED_GENERATED_UNIT:${ingredient.unit}`);
+    }
     if (parsedRequest.allergens.some((allergen) => ingredientMatchesAllergen(normalizedName, allergen))) {
       throw new Error(`ALLERGEN:${normalizedName}`);
     }

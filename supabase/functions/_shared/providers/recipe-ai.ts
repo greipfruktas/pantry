@@ -23,7 +23,7 @@ function groqRequestBody(request: RecipeProviderRequest, model: string | undefin
     messages: [
       {
         role: 'system',
-        content: 'Generate safe pantry recipes. Follow the supplied JSON schema exactly. Use only available ingredients, implicit water, and explicitly optional ingredients when allowed. Declare complete canonical allergen composition for every recipe.',
+        content: 'Generate safe pantry recipes. Follow the supplied JSON schema exactly. Use only available ingredients, implicit water, and explicitly optional ingredients when allowed. Use g for solids, ml for liquids, and pcs only for countable foods such as eggs; never use cups, spoons, ounces, or other units. Declare complete canonical allergen composition for every recipe.',
       },
       {
         role: 'user',
@@ -70,7 +70,7 @@ function groqRequestBody(request: RecipeProviderRequest, model: string | undefin
                         name: { type: 'string', minLength: 1 },
                         classification: { type: ['string', 'null'], enum: ['optional', null] },
                         amount: { type: ['number', 'null'], minimum: 0 },
-                        unit: { type: ['string', 'null'] },
+                        unit: { type: ['string', 'null'], enum: ['g', 'ml', 'pcs', null] },
                       },
                     },
                   },

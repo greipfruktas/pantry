@@ -22,7 +22,7 @@ export function requestFixture(overrides: RequestFixtureOverrides = {}): Generat
 }
 
 export function recipeFixture(overrides: RecipeFixtureOverrides = {}): GeneratedRecipe {
-  const { calories = 500, ingredients = [{ name: 'egg', amount: 1, unit: 'each' }], ...recipeOverrides } = overrides;
+  const { calories = 500, ingredients = [{ name: 'egg', amount: 1, unit: 'pcs' }], ...recipeOverrides } = overrides;
   return {
     id: 'generated-1',
     title: 'Egg dish',

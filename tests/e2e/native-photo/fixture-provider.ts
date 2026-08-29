@@ -93,7 +93,7 @@ export function createFixtureProviderHandler(fixtureKey: string) {
       const recipes = {
         recipes: Array.from({ length: recipeRequest.candidateCount }, (_, index) => ({
           id: `fixture-recipe-${index + 1}`,
-          ingredients: recipeRequest.ingredients.map((name) => ({ amount: 1, name, unit: 'item' })),
+          ingredients: recipeRequest.ingredients.map((name) => ({ amount: 1, name, unit: 'g' })),
           nutrition: {
             perServing: null,
             status: 'incomplete',

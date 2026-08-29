@@ -145,33 +145,151 @@ testCase('rejects missing material quantities before provider access', async () 
   assert.equal((await response.json() as { error: { code: string } }).error.code, 'INVALID_INPUT');
 });
 
-testCase('nutrition API adapter keeps credentials in its authorization header and validates matches', async () => {
-  let seenRequest: Request | undefined;
+testCase('USDA adapter converts piece portions to grams and reads macro nutrients per 100 grams', async () => {
+  const requests: Request[] = [];
   const provider = new NutritionApiProvider({
     apiKey: 'server-secret',
-    endpoint: 'https://nutrition.invalid/match',
+    endpoint: 'https://api.nal.usda.gov/fdc/v1',
     fetcher: async (input, init) => {
-      seenRequest = new Request(input, init);
+      const request = new Request(input, init);
+      requests.push(request);
+      if (request.url.includes('/foods/search')) {
+        return Response.json({ foods: [{
+          dataType: 'Foundation',
+          description: 'Egg, whole, raw',
+          fdcId: 171287,
+          foodNutrients: [
+            { nutrientId: 1008, unitName: 'KCAL', value: 143 },
+            { nutrientId: 1003, unitName: 'G', value: 12.6 },
+            { nutrientId: 1005, unitName: 'G', value: 0.72 },
+            { nutrientId: 1004, unitName: 'G', value: 9.51 },
+          ],
+        }] });
+      }
       return Response.json({
-        grams: 50,
-        nutrients: { calories: 80, protein: 4, carbohydrates: 2, fat: 6 },
-        sourceId: 'provider-123',
-        sourceName: 'Egg',
+        foodPortions: [{ amount: 1, gramWeight: 50, measureUnit: { name: 'large' } }],
       });
     },
   });
-  const ingredient: IngredientInput = { amount: 1, name: 'egg', unit: 'each' };
 
-  const match = await provider.match(ingredient);
+  const match = await provider.match({ amount: 2, name: 'egg', unit: 'pcs' });
 
   assert.deepEqual(match, {
-    grams: 50,
-    nutrients: { calories: 80, protein: 4, carbohydrates: 2, fat: 6 },
-    sourceId: 'provider-123',
-    sourceName: 'Egg',
+    grams: 100,
+    nutrients: { calories: 143, protein: 12.6, carbohydrates: 0.72, fat: 9.51 },
+    sourceId: '171287',
+    sourceName: 'Egg, whole, raw',
   });
-  assert.equal(seenRequest?.headers.get('authorization'), 'Bearer server-secret');
-  assert.deepEqual(await seenRequest?.json(), { ingredient });
+  assert.equal(requests.length, 2);
+  assert.equal(new URL(requests[0]!.url).searchParams.get('api_key'), 'server-secret');
+  assert.equal(requests[0]!.headers.get('authorization'), null);
+});
+
+testCase('USDA adapter converts millilitres through a USDA volume portion', async () => {
+  const provider = new NutritionApiProvider({
+    apiKey: 'server-secret',
+    endpoint: 'https://api.nal.usda.gov/fdc/v1',
+    fetcher: async (input) => String(input).includes('/foods/search')
+      ? Response.json({ foods: [{
+        dataType: 'Foundation',
+        description: 'Oil, olive',
+        fdcId: 748608,
+        foodNutrients: [
+          { nutrientId: 1008, unitName: 'KCAL', value: 884 },
+          { nutrientId: 1003, unitName: 'G', value: 0 },
+          { nutrientId: 1005, unitName: 'G', value: 0 },
+          { nutrientId: 1004, unitName: 'G', value: 100 },
+        ],
+      }] })
+      : Response.json({
+        foodPortions: [{ amount: 1, gramWeight: 13.5, measureUnit: { name: 'tablespoon' } }],
+      }),
+  });
+
+  const match = await provider.match({ amount: 30, name: 'olive oil', unit: 'ml' });
+
+  assert.equal(match?.grams, 27);
+});
+
+testCase('USDA adapter prefers the closest generic food instead of the first partial match', async () => {
+  const nutrients = [
+    { nutrientId: 1008, unitName: 'KCAL', value: 143 },
+    { nutrientId: 1003, unitName: 'G', value: 12.6 },
+    { nutrientId: 1005, unitName: 'G', value: 0.72 },
+    { nutrientId: 1004, unitName: 'G', value: 9.51 },
+  ];
+  const provider = new NutritionApiProvider({
+    apiKey: 'server-secret',
+    endpoint: 'https://api.nal.usda.gov/fdc/v1',
+    fetcher: async (input) => String(input).includes('/foods/search')
+      ? Response.json({ foods: [
+        { dataType: 'Foundation', description: 'Eggs, Grade A, Large, egg white', fdcId: 747997, foodNutrients: nutrients },
+        { dataType: 'SR Legacy', description: 'Egg, whole, raw, fresh', fdcId: 171287, foodNutrients: nutrients },
+      ] })
+      : Response.json({
+        foodPortions: [{ amount: 1, gramWeight: 50, measureUnit: { name: 'large' } }],
+      }),
+  });
+
+  const match = await provider.match({ amount: 2, name: 'egg', unit: 'pcs' });
+
+  assert.equal(match?.sourceId, '171287');
+  assert.equal(match?.sourceName, 'Egg, whole, raw, fresh');
+});
+
+testCase('USDA adapter returns unmatched when search results share no ingredient words', async () => {
+  const provider = new NutritionApiProvider({
+    apiKey: 'server-secret',
+    endpoint: 'https://api.nal.usda.gov/fdc/v1',
+    fetcher: async () => Response.json({ foods: [{
+      dataType: 'Foundation',
+      description: 'Beef steak, grilled',
+      fdcId: 1,
+      foodNutrients: [
+        { nutrientId: 1008, unitName: 'KCAL', value: 200 },
+        { nutrientId: 1003, unitName: 'G', value: 20 },
+        { nutrientId: 1005, unitName: 'G', value: 0 },
+        { nutrientId: 1004, unitName: 'G', value: 10 },
+      ],
+    }] }),
+  });
+
+  assert.equal(await provider.match({ amount: 10, name: 'mystery leaf', unit: 'g' }), null);
+});
+
+testCase('USDA adapter maps malformed search responses to invalid output', async () => {
+  const provider = new NutritionApiProvider({
+    apiKey: 'server-secret',
+    endpoint: 'https://api.nal.usda.gov/fdc/v1',
+    fetcher: async () => Response.json({ foods: 'not-an-array' }),
+  });
+
+  await assert.rejects(
+    () => provider.match({ amount: 10, name: 'egg', unit: 'g' }),
+    (error: unknown) => error instanceof NutritionProviderError && error.code === 'INVALID_OUTPUT',
+  );
+});
+
+testCase('USDA adapter treats a missing portion detail as an unmatched ingredient', async () => {
+  const provider = new NutritionApiProvider({
+    apiKey: 'server-secret',
+    endpoint: 'https://api.nal.usda.gov/fdc/v1',
+    fetcher: async (input) => String(input).includes('/foods/search')
+      ? Response.json({ foods: [{
+        dataType: 'Foundation',
+        description: 'Egg, whole, raw',
+        fdcId: 171287,
+        foodNutrients: [
+          { nutrientId: 1008, unitName: 'KCAL', value: 143 },
+          { nutrientId: 1003, unitName: 'G', value: 12.6 },
+          { nutrientId: 1005, unitName: 'G', value: 0.72 },
+          { nutrientId: 1004, unitName: 'G', value: 9.51 },
+        ],
+      }] })
+      : new Response(null, { status: 404 }),
+  });
+
+  assert.equal(await provider.match({ amount: 2, name: 'egg', unit: 'pcs' }), null);
 });
 
 testCase('fails closed before JSON serialization for extreme matches and oversized final totals', async () => {
