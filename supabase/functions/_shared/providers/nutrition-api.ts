@@ -59,6 +59,12 @@ export class NutritionApiProvider implements NutritionProvider {
       let grams: number | null = null;
       if (normalizedUnit === 'g' || normalizedUnit === 'gram' || normalizedUnit === 'grams') {
         grams = ingredient.amount ?? null;
+      } else if (
+        normalizedUnit
+        && volumeMillilitres[normalizedUnit]
+        && isPlainWater(ingredient.name)
+      ) {
+        grams = (ingredient.amount ?? 0) * volumeMillilitres[normalizedUnit];
       } else if (normalizedUnit && [
         ...Object.keys(volumeMillilitres),
         'pcs', 'pc', 'piece', 'pieces', 'each',
@@ -170,6 +176,11 @@ function foodTokens(value: string): string[] {
   return value.normalize('NFC').toLowerCase().match(/[\p{L}\p{N}]+/gu)?.map((token) => (
     token.length > 3 && token.endsWith('s') ? token.slice(0, -1) : token
   )) ?? [];
+}
+
+function isPlainWater(value: string): boolean {
+  const tokens = foodTokens(value);
+  return tokens.length === 1 && tokens[0] === 'water';
 }
 
 function closestFood(

@@ -212,6 +212,35 @@ testCase('USDA adapter converts millilitres through a USDA volume portion', asyn
   assert.equal(match?.grams, 27);
 });
 
+testCase('USDA adapter converts plain water millilitres without a fragile portion lookup', async () => {
+  let requestCount = 0;
+  const provider = new NutritionApiProvider({
+    apiKey: 'server-secret',
+    endpoint: 'https://api.nal.usda.gov/fdc/v1',
+    fetcher: async () => {
+      requestCount += 1;
+      return Response.json({ foods: [{
+        dataType: 'Foundation',
+        description: 'Water, bottled, generic',
+        fdcId: 789890,
+        foodNutrients: [
+          { nutrientId: 1008, unitName: 'KCAL', value: 0 },
+          { nutrientId: 1003, unitName: 'G', value: 0 },
+          { nutrientId: 1005, unitName: 'G', value: 0 },
+          { nutrientId: 1004, unitName: 'G', value: 0 },
+        ],
+      }] });
+    },
+  });
+
+  const match = await provider.match({ amount: 300, name: 'water', unit: 'ml' });
+  const legacyCupMatch = await provider.match({ amount: 1.5, name: 'water', unit: 'cup' });
+
+  assert.equal(match?.grams, 300);
+  assert.equal(legacyCupMatch?.grams, 360);
+  assert.equal(requestCount, 2);
+});
+
 testCase('USDA adapter prefers the closest generic food instead of the first partial match', async () => {
   const nutrients = [
     { nutrientId: 1008, unitName: 'KCAL', value: 143 },
