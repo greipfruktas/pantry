@@ -323,6 +323,27 @@ testCase('USDA adapter treats a missing portion detail as an unmatched ingredien
   assert.equal(await provider.match({ amount: 2, name: 'egg', unit: 'pcs' }), null);
 });
 
+testCase('USDA adapter ignores unusable USDA portion rows when a valid portion remains', async () => {
+  const nutrients = [
+    { nutrientId: 1008, value: 18 },
+    { nutrientId: 1003, value: 0.9 },
+    { nutrientId: 1005, value: 3.9 },
+    { nutrientId: 1004, value: 0.2 },
+  ];
+  const provider = new NutritionApiProvider({
+    apiKey: 'server-secret',
+    endpoint: 'https://api.nal.usda.gov/fdc/v1',
+    fetcher: async (input) => String(input).includes('/foods/search')
+      ? Response.json({ foods: [{ description: 'Tomato, raw', fdcId: 170457, foodNutrients: nutrients }] })
+      : Response.json({ foodPortions: [
+        { amount: 1, gramWeight: null, measureUnit: { name: 'slice' } },
+        { amount: 1, gramWeight: 123, measureUnit: { name: 'medium' } },
+      ] }),
+  });
+
+  assert.equal((await provider.match({ amount: 2, name: 'tomato', unit: 'pcs' }))?.grams, 246);
+});
+
 testCase('USDA adapter accepts a bounded full search response larger than the old 32 KB ceiling', async () => {
   const provider = new NutritionApiProvider({
     apiKey: 'server-secret',

@@ -77,7 +77,11 @@ export class NutritionApiProvider implements NutritionProvider {
         if (detailsPayload === null) return null;
         const details = UsdaDetailsSchema.safeParse(detailsPayload);
         if (!details.success) throw new NutritionProviderError('INVALID_OUTPUT');
-        grams = gramsFromPortions(ingredient.amount ?? 0, normalizedUnit, details.data.foodPortions);
+        const validPortions = details.data.foodPortions.flatMap((portion) => {
+          const parsed = UsdaPortionSchema.safeParse(portion);
+          return parsed.success ? [parsed.data] : [];
+        });
+        grams = gramsFromPortions(ingredient.amount ?? 0, normalizedUnit, validPortions);
       }
       if (grams === null || !Number.isFinite(grams) || grams <= 0) return null;
       return NutritionMatchSchema.parse({
@@ -160,7 +164,7 @@ const UsdaPortionSchema = z.object({
 }).passthrough();
 
 const UsdaDetailsSchema = z.object({
-  foodPortions: z.array(UsdaPortionSchema).default([]),
+  foodPortions: z.array(z.unknown()).default([]),
 }).passthrough();
 
 function nutrientDensity(foodNutrients: z.infer<typeof UsdaNutrientSchema>[]) {
