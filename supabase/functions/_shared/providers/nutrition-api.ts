@@ -71,9 +71,15 @@ export class NutritionApiProvider implements NutritionProvider {
         'pcs', 'pc', 'piece', 'pieces', 'each',
       ].includes(normalizedUnit)) {
         const detailsUrl = `${baseUrl}/food/${food.fdcId}?api_key=${encodeURIComponent(this.options.apiKey)}&nutrients=203%2C204%2C205%2C208`;
-        const detailsPayload = await this.fetchJson(detailsUrl, {
-          method: 'GET', signal: controller.signal,
-        }, controller, DEFAULT_MAX_DETAILS_RESPONSE_BYTES);
+        let detailsPayload: unknown;
+        try {
+          detailsPayload = await this.fetchJson(detailsUrl, {
+            method: 'GET', signal: controller.signal,
+          }, controller, DEFAULT_MAX_DETAILS_RESPONSE_BYTES);
+        } catch (error) {
+          if (error instanceof NutritionProviderError && error.code !== 'RATE_LIMITED') return null;
+          throw error;
+        }
         if (detailsPayload === null) return null;
         const details = UsdaDetailsSchema.safeParse(detailsPayload);
         if (!details.success) throw new NutritionProviderError('INVALID_OUTPUT');
