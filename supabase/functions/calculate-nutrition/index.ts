@@ -286,7 +286,14 @@ export function createCalculateNutritionHandler(dependencies: CalculateNutrition
       const uniqueMatches = await mapWithConcurrency(
         unique,
         MAX_CONCURRENT_PROVIDER_LOOKUPS,
-        async ({ ingredient }) => await dependencies.provider.match(ingredient),
+        async ({ ingredient }) => {
+          try {
+            return await dependencies.provider.match(ingredient);
+          } catch (error) {
+            if (error instanceof NutritionProviderError && error.code !== 'RATE_LIMITED') return null;
+            throw error;
+          }
+        },
       );
       const matchesByKey = new Map(unique.map(({ key }, index) => [key, uniqueMatches[index]!]));
       const quantifiedMatches = sourceKeys.map((key) => matchesByKey.get(key) ?? null);

@@ -112,6 +112,33 @@ testCase('returns incomplete provenance and partial values from matched ingredie
   });
 });
 
+testCase('isolates one unavailable provider lookup and preserves partial recipe nutrition', async () => {
+  const handler = handlerWith(providerMatching(async (ingredient) => {
+    if (ingredient.name === 'tomato') throw new NutritionProviderError('UNAVAILABLE');
+    return {
+      grams: 100,
+      nutrients: { calories: 130, protein: 2.7, carbohydrates: 28, fat: 0.3 },
+      sourceId: 'rice-1',
+      sourceName: 'Rice, cooked',
+    };
+  }));
+  const response = await handler(request({
+    ingredients: [
+      { amount: 100, name: 'rice', unit: 'g' },
+      { amount: 2, name: 'tomato', unit: 'pcs' },
+    ],
+    servings: 2,
+  }));
+
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), {
+    status: 'incomplete',
+    totals: { calories: 130, protein: 2.7, carbohydrates: 28, fat: 0.3 },
+    perServing: { calories: 65, protein: 1.35, carbohydrates: 14, fat: 0.15 },
+    unmatched: [1],
+  });
+});
+
 testCase('requires authentication before provider access', async () => {
   let providerCalled = false;
   const handler = createCalculateNutritionHandler({
