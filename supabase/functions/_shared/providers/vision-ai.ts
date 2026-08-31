@@ -13,6 +13,8 @@ import {
 const DEFAULT_TIMEOUT_MS = 15_000;
 const DEFAULT_MAX_RESPONSE_BYTES = 65_536;
 const BASE64_CHUNK_BYTES = 32_766;
+const DEFAULT_GROQ_ENDPOINT = 'https://api.groq.com/openai/v1/chat/completions';
+const DEFAULT_GROQ_VISION_MODEL = 'qwen/qwen3.6-27b';
 
 export interface VisionAiProviderOptions {
   apiKey: string;
@@ -48,14 +50,32 @@ export class VisionAiProvider implements VisionProvider {
     try {
       const response = await withAbort(this.fetcher(this.options.endpoint, {
         body: JSON.stringify({
-          image: {
-            data: encodeBase64(request.bytes),
-            mimeType: request.mimeType,
-          },
+          max_completion_tokens: 1_200,
+          messages: [
+            {
+              content: 'Identify visible food ingredients and pantry products. Return generic ingredient names, not brands. Include partially visible items only when reasonably identifiable. Do not include containers, appliances, shelves, or other non-food objects.',
+              role: 'system',
+            },
+            {
+              content: [
+                {
+                  text: 'List every distinct visible food ingredient. Use short English generic names and confidence from 0 to 1. Return only JSON shaped exactly like {"candidates":[{"name":"tomato","confidence":0.9}]}. Return {"candidates":[]} when no food is identifiable.',
+                  type: 'text',
+                },
+                {
+                  image_url: {
+                    detail: 'high',
+                    url: `data:${request.mimeType};base64,${encodeBase64(request.bytes)}`,
+                  },
+                  type: 'image_url',
+                },
+              ],
+              role: 'user',
+            },
+          ],
           model: this.options.model,
-          responseSchema: {
-            candidates: 'An array of ingredient names and confidence numbers from 0 to 1.',
-          },
+          response_format: { type: 'json_object' },
+          temperature: 0,
         }),
         headers: {
           authorization: `Bearer ${this.options.apiKey}`,
@@ -89,7 +109,12 @@ export class VisionAiProvider implements VisionProvider {
       }
 
       try {
-        return JSON.parse(text);
+        const envelope = JSON.parse(text) as {
+          choices?: Array<{ message?: { content?: unknown } }>;
+        };
+        const content = envelope.choices?.[0]?.message?.content;
+        if (typeof content !== 'string') throw new VisionProviderError('INVALID_OUTPUT');
+        return JSON.parse(content);
       } catch {
         throw new VisionProviderError('INVALID_OUTPUT');
       }
@@ -116,12 +141,11 @@ function readEnvironment(name: string): string | undefined {
 }
 
 export function createVisionAiProviderFromEnvironment(): VisionProvider {
-  const apiKey = readEnvironment('VISION_AI_API_KEY');
-  const endpoint = readEnvironment('VISION_AI_API_URL');
-  if (!apiKey || !endpoint) throw new VisionProviderError('UNAVAILABLE');
+  const apiKey = readEnvironment('VISION_AI_API_KEY') ?? readEnvironment('RECIPE_AI_API_KEY');
+  if (!apiKey) throw new VisionProviderError('UNAVAILABLE');
   return new VisionAiProvider({
     apiKey,
-    endpoint,
-    model: readEnvironment('VISION_AI_MODEL'),
+    endpoint: readEnvironment('VISION_AI_API_URL') ?? DEFAULT_GROQ_ENDPOINT,
+    model: readEnvironment('VISION_AI_MODEL') ?? DEFAULT_GROQ_VISION_MODEL,
   });
 }

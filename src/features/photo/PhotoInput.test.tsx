@@ -18,15 +18,19 @@ function deferred<T>() {
 const native = vi.hoisted(() => ({
   setAccessibilityFocus: vi.fn(),
   launchCameraAsync: vi.fn(),
+  launchImageLibraryAsync: vi.fn(),
   manipulateAsync: vi.fn(),
   requestCameraPermissionsAsync: vi.fn(),
+  requestMediaLibraryPermissionsAsync: vi.fn(),
   uploadAndRecognizePhoto: vi.fn(),
 }));
 
 vi.mock('expo-image-picker', () => ({
   launchCameraAsync: native.launchCameraAsync,
+  launchImageLibraryAsync: native.launchImageLibraryAsync,
   MediaTypeOptions: { Images: 'Images' },
   requestCameraPermissionsAsync: native.requestCameraPermissionsAsync,
+  requestMediaLibraryPermissionsAsync: native.requestMediaLibraryPermissionsAsync,
 }));
 
 vi.mock('expo-image-manipulator', () => ({
@@ -105,9 +109,14 @@ describe('PhotoInput on native', () => {
   beforeEach(() => {
     vi.resetAllMocks();
     native.requestCameraPermissionsAsync.mockResolvedValue({ granted: true });
+    native.requestMediaLibraryPermissionsAsync.mockResolvedValue({ granted: true });
     native.launchCameraAsync.mockResolvedValue({
       canceled: false,
       assets: [{ height: 1_200, uri: 'file://captured.jpg', width: 2_400 }],
+    });
+    native.launchImageLibraryAsync.mockResolvedValue({
+      canceled: false,
+      assets: [{ height: 1_600, uri: 'file://library.jpg', width: 1_200 }],
     });
     native.manipulateAsync.mockResolvedValue({
       height: 800,
@@ -124,7 +133,7 @@ describe('PhotoInput on native', () => {
     render(<NativePhotoInput onConfirmed={vi.fn()} />);
 
     expect(screen.getByText(
-      'Camera access is requested after you tap. Your photo is uploaded privately and retained for at most 24 hours for recognition.',
+      'Camera or photo library access is requested only after you choose an action. Photos are uploaded privately and retained for at most 24 hours for recognition.',
     )).toBeTruthy();
   });
 
@@ -136,6 +145,28 @@ describe('PhotoInput on native', () => {
     fireEvent.press(screen.getByLabelText('Take a photo'));
 
     await waitFor(() => expect(native.requestCameraPermissionsAsync).toHaveBeenCalledTimes(1));
+  });
+
+  it('selects an existing photo without requesting camera permission', async () => {
+    render(<NativePhotoInput onConfirmed={vi.fn()} />);
+
+    fireEvent.press(screen.getByLabelText('Choose a photo'));
+
+    await waitFor(() => expect(screen.getByLabelText('Ingredient 1 name')).toBeTruthy());
+    expect(native.requestMediaLibraryPermissionsAsync).toHaveBeenCalledTimes(1);
+    expect(native.launchImageLibraryAsync).toHaveBeenCalledWith({
+      allowsEditing: false,
+      exif: false,
+      mediaTypes: ['images'],
+      quality: 1,
+    });
+    expect(native.requestCameraPermissionsAsync).not.toHaveBeenCalled();
+    expect(native.launchCameraAsync).not.toHaveBeenCalled();
+    expect(native.manipulateAsync).toHaveBeenCalledWith(
+      'file://library.jpg',
+      [{ resize: { width: 1_200 } }],
+      { compress: 0.72, format: 'jpeg' },
+    );
   });
 
   it('keeps attempt tracking live across Strict Mode effect replay', async () => {
@@ -170,6 +201,173 @@ describe('PhotoInput on native', () => {
     fireEvent.press(screen.getByLabelText('Use 1 ingredient'));
 
     expect(onConfirmed).toHaveBeenCalledWith([{ name: 'tomato' }]);
+  });
+
+  it('merges multiple photos by normalized name and keeps the highest confidence', async () => {
+    const onConfirmed = vi.fn();
+    native.uploadAndRecognizePhoto
+      .mockResolvedValueOnce({
+        candidates: [
+          { confidence: 0.55, name: 'Tomato' },
+          { confidence: 0.84, name: 'rice' },
+        ],
+        scanId: '11111111-1111-4111-8111-111111111111',
+      })
+      .mockResolvedValueOnce({
+        candidates: [
+          { confidence: 0.92, name: ' tomato ' },
+          { confidence: 0.76, name: 'basil' },
+        ],
+        scanId: '22222222-2222-4222-8222-222222222222',
+      });
+    render(<NativePhotoInput onConfirmed={onConfirmed} />);
+
+    fireEvent.press(screen.getByLabelText('Take a photo'));
+    await waitFor(() => expect(screen.getByLabelText('Ingredient 2 name')).toBeTruthy());
+    fireEvent.press(screen.getByLabelText('Add another photo from library'));
+
+    await waitFor(() => expect(screen.getByLabelText('Ingredient 3 name')).toBeTruthy());
+    expect(screen.getByLabelText('Ingredient 1 name').props.value).toBe('tomato');
+    expect(screen.getByText('92% confidence')).toBeTruthy();
+    expect(screen.getByLabelText('Ingredient 2 name').props.value).toBe('rice');
+    expect(screen.getByLabelText('Ingredient 3 name').props.value).toBe('basil');
+    expect(onConfirmed).not.toHaveBeenCalled();
+
+    fireEvent.press(screen.getByLabelText('Use 3 ingredients'));
+    expect(onConfirmed).toHaveBeenCalledWith([
+      { name: 'tomato' },
+      { name: 'rice' },
+      { name: 'basil' },
+    ]);
+  });
+
+  it('preserves renames, removals, and manual additions when another photo succeeds', async () => {
+    native.uploadAndRecognizePhoto
+      .mockResolvedValueOnce({
+        candidates: [
+          { confidence: 0.82, name: 'tomato' },
+          { confidence: 0.7, name: 'pepper' },
+        ],
+        scanId: '11111111-1111-4111-8111-111111111111',
+      })
+      .mockResolvedValueOnce({
+        candidates: [{ confidence: 0.76, name: 'basil' }],
+        scanId: '22222222-2222-4222-8222-222222222222',
+      });
+    const onConfirmed = vi.fn();
+    render(<NativePhotoInput onConfirmed={onConfirmed} />);
+
+    fireEvent.press(screen.getByLabelText('Take a photo'));
+    await waitFor(() => expect(screen.getByLabelText('Ingredient 2 name')).toBeTruthy());
+    fireEvent.changeText(screen.getByLabelText('Ingredient 1 name'), 'Cherry tomato');
+    fireEvent.press(screen.getByLabelText('Remove pepper'));
+    fireEvent.changeText(screen.getByLabelText('Add another ingredient'), 'Parsley');
+    fireEvent.press(screen.getByLabelText('Add Parsley to recognized ingredients'));
+    fireEvent.press(screen.getByLabelText('Add another photo from library'));
+
+    await waitFor(() => expect(screen.getByLabelText('Ingredient 3 name')).toBeTruthy());
+    expect(screen.getByLabelText('Ingredient 1 name').props.value).toBe('Cherry tomato');
+    expect(screen.getByLabelText('Ingredient 2 name').props.value).toBe('Parsley');
+    expect(screen.getByLabelText('Ingredient 3 name').props.value).toBe('basil');
+    expect(screen.queryByDisplayValue('pepper')).toBeNull();
+
+    fireEvent.press(screen.getByLabelText('Use 3 ingredients'));
+    expect(onConfirmed).toHaveBeenCalledWith([
+      { name: 'Cherry tomato' },
+      { name: 'Parsley' },
+      { name: 'basil' },
+    ]);
+  });
+
+  it('announces an additional scan and prevents its late result from reopening a confirmed review', async () => {
+    const second = deferred<{
+      candidates: { confidence: number; name: string }[];
+      scanId: string;
+    }>();
+    native.uploadAndRecognizePhoto
+      .mockResolvedValueOnce({
+        candidates: [{ confidence: 0.82, name: 'tomato' }],
+        scanId: '11111111-1111-4111-8111-111111111111',
+      })
+      .mockReturnValueOnce(second.promise);
+    const onConfirmed = vi.fn();
+    render(<NativePhotoInput onConfirmed={onConfirmed} />);
+
+    fireEvent.press(screen.getByLabelText('Take a photo'));
+    await waitFor(() => expect(screen.getByLabelText('Ingredient 1 name')).toBeTruthy());
+    fireEvent.press(screen.getByLabelText('Add another photo from library'));
+    await waitFor(() => expect(native.uploadAndRecognizePhoto).toHaveBeenCalledTimes(2));
+    expect(screen.getByText('Recognizing added photo…')).toBeTruthy();
+    fireEvent.press(screen.getByLabelText('Use 1 ingredient'));
+
+    expect(onConfirmed).toHaveBeenCalledWith([{ name: 'tomato' }]);
+    await act(async () => second.resolve({
+      candidates: [{ confidence: 0.9, name: 'late basil' }],
+      scanId: '22222222-2222-4222-8222-222222222222',
+    }));
+    expect(screen.queryByLabelText('Review recognized ingredients')).toBeNull();
+  });
+
+  it('prevents an additional scan result from reopening a cancelled review', async () => {
+    const second = deferred<{
+      candidates: { confidence: number; name: string }[];
+      scanId: string;
+    }>();
+    native.uploadAndRecognizePhoto
+      .mockResolvedValueOnce({
+        candidates: [{ confidence: 0.82, name: 'tomato' }],
+        scanId: '11111111-1111-4111-8111-111111111111',
+      })
+      .mockReturnValueOnce(second.promise);
+    render(<NativePhotoInput onConfirmed={vi.fn()} />);
+
+    fireEvent.press(screen.getByLabelText('Take a photo'));
+    await waitFor(() => expect(screen.getByLabelText('Ingredient 1 name')).toBeTruthy());
+    fireEvent.press(screen.getByLabelText('Add another photo from library'));
+    await waitFor(() => expect(native.uploadAndRecognizePhoto).toHaveBeenCalledTimes(2));
+    fireEvent.press(screen.getByLabelText('Cancel photo results'));
+
+    await act(async () => second.resolve({
+      candidates: [{ confidence: 0.9, name: 'late basil' }],
+      scanId: '22222222-2222-4222-8222-222222222222',
+    }));
+    expect(screen.queryByLabelText('Review recognized ingredients')).toBeNull();
+  });
+
+  it('keeps earlier candidates visible when an additional photo fails', async () => {
+    native.uploadAndRecognizePhoto
+      .mockResolvedValueOnce({
+        candidates: [{ confidence: 0.82, name: 'tomato' }],
+        scanId: '11111111-1111-4111-8111-111111111111',
+      })
+      .mockRejectedValueOnce(new Error('provider unavailable'));
+    render(<NativePhotoInput onConfirmed={vi.fn()} />);
+
+    fireEvent.press(screen.getByLabelText('Take a photo'));
+    await waitFor(() => expect(screen.getByLabelText('Ingredient 1 name')).toBeTruthy());
+    fireEvent.press(screen.getByLabelText('Add another photo from library'));
+
+    expect(await screen.findByText(
+      'Photo recognition is unavailable right now. Your earlier results are still here.',
+    )).toBeTruthy();
+    expect(screen.getByLabelText('Ingredient 1 name').props.value).toBe('tomato');
+  });
+
+  it('offers another scan and manual correction when a photo finds no ingredients', async () => {
+    native.uploadAndRecognizePhoto.mockResolvedValueOnce({
+      candidates: [],
+      scanId: '11111111-1111-4111-8111-111111111111',
+    });
+    render(<NativePhotoInput onConfirmed={vi.fn()} />);
+
+    fireEvent.press(screen.getByLabelText('Take a photo'));
+
+    expect(await screen.findByText(
+      'No ingredients recognized yet. Try another angle or add an ingredient below.',
+    )).toBeTruthy();
+    expect(screen.getByLabelText('Add another photo with camera')).toBeTruthy();
+    expect(screen.getByLabelText('Add another photo from library')).toBeTruthy();
+    expect(screen.getByLabelText('Add another ingredient')).toBeTruthy();
   });
 
   it('shows a manual-entry path without opening the camera when permission is denied', async () => {

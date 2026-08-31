@@ -121,13 +121,18 @@ toolchain are release-gate prerequisites.
 ## Deployment configuration
 
 - [ ] Public build values: `EXPO_PUBLIC_SUPABASE_URL`, `EXPO_PUBLIC_SUPABASE_ANON_KEY`.
-- [ ] Edge secrets: `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `RECIPE_AI_API_KEY`,
-  `RECIPE_AI_API_URL`, `RECIPE_AI_MODEL`, `VISION_AI_API_KEY`, `VISION_AI_API_URL`,
-  `VISION_AI_MODEL`, `NUTRITION_API_KEY`, `NUTRITION_API_URL`.
+- [ ] Required Edge secrets: `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`,
+  `RECIPE_AI_API_KEY`, `RECIPE_AI_API_URL`, `RECIPE_AI_MODEL`, `NUTRITION_API_KEY`,
+  `NUTRITION_API_URL`. Optional photo overrides: `VISION_AI_API_KEY`, `VISION_AI_API_URL`,
+  `VISION_AI_MODEL`.
 - [ ] Configure the Groq recipe provider with
   `RECIPE_AI_API_URL=https://api.groq.com/openai/v1/chat/completions` and
   `RECIPE_AI_MODEL=openai/gpt-oss-120b`. Enter `RECIPE_AI_API_KEY` directly in Supabase Edge
   Function secrets and never commit it.
+- [ ] Photo recognition reuses `RECIPE_AI_API_KEY` by default with
+  `VISION_AI_API_URL=https://api.groq.com/openai/v1/chat/completions` and
+  `VISION_AI_MODEL=qwen/qwen3.6-27b`. Set the optional `VISION_AI_*` secrets only to override
+  that Groq configuration; never commit or expose the key in a client build.
 - [ ] Configure USDA FoodData Central nutrition with
   `NUTRITION_API_URL=https://api.nal.usda.gov/fdc/v1`. Enter the personal data.gov key directly
   as `NUTRITION_API_KEY` in Supabase Edge Function secrets; never use `DEMO_KEY` in production or

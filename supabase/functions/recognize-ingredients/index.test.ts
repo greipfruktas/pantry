@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 
-import { VisionAiProvider } from '../_shared/providers/vision-ai.ts';
+import {
+  createVisionAiProviderFromEnvironment,
+  VisionAiProvider,
+} from '../_shared/providers/vision-ai.ts';
 import { VisionProviderError, type VisionProvider } from '../_shared/providers/vision.ts';
 import {
   jpegWithDimensions,
@@ -444,14 +447,17 @@ testCase('bounds the full handler and fails a tracked scan when storage stalls',
   assert.deepEqual(events, ['create', 'inspect', 'fail']);
 });
 
-testCase('vision adapter keeps credentials server-side and sends the validated image contract', async () => {
+testCase('vision adapter sends a Groq multimodal request and extracts assistant JSON', async () => {
   let seenRequest: Request | undefined;
   const adapter = new VisionAiProvider({
     apiKey: 'server-secret',
     endpoint: 'https://vision.invalid/recognize',
     fetcher: async (input, init) => {
       seenRequest = new Request(input, init);
-      return Response.json({ candidates: [{ confidence: 0.8, name: 'tomato' }] });
+      return Response.json({ choices: [{ message: {
+        content: JSON.stringify({ candidates: [{ confidence: 0.8, name: 'tomato' }] }),
+        role: 'assistant',
+      } }] });
     },
     model: 'vision-test',
   });
@@ -464,12 +470,77 @@ testCase('vision adapter keeps credentials server-side and sends the validated i
   assert.deepEqual(output, { candidates: [{ confidence: 0.8, name: 'tomato' }] });
   assert.equal(seenRequest?.headers.get('authorization'), 'Bearer server-secret');
   assert.deepEqual(await seenRequest?.json(), {
-    image: { data: '/9j/2Q==', mimeType: 'image/jpeg' },
+    max_completion_tokens: 1_200,
+    messages: [
+      {
+        content: 'Identify visible food ingredients and pantry products. Return generic ingredient names, not brands. Include partially visible items only when reasonably identifiable. Do not include containers, appliances, shelves, or other non-food objects.',
+        role: 'system',
+      },
+      {
+        content: [
+          {
+            text: 'List every distinct visible food ingredient. Use short English generic names and confidence from 0 to 1. Return only JSON shaped exactly like {"candidates":[{"name":"tomato","confidence":0.9}]}. Return {"candidates":[]} when no food is identifiable.',
+            type: 'text',
+          },
+          {
+            image_url: {
+              detail: 'high',
+              url: 'data:image/jpeg;base64,/9j/2Q==',
+            },
+            type: 'image_url',
+          },
+        ],
+        role: 'user',
+      },
+    ],
     model: 'vision-test',
-    responseSchema: {
-      candidates: 'An array of ingredient names and confidence numbers from 0 to 1.',
-    },
+    response_format: { type: 'json_object' },
+    temperature: 0,
   });
+});
+
+testCase('vision adapter reuses the recipe Groq key with supported endpoint and model defaults', async () => {
+  const denoEnvironment = (globalThis as typeof globalThis & {
+    Deno?: { env?: { delete(name: string): void; get(name: string): string | undefined; set(name: string, value: string): void } };
+  }).Deno?.env;
+  const environment = denoEnvironment ?? {
+    delete: (name: string) => { delete process.env[name]; },
+    get: (name: string) => process.env[name],
+    set: (name: string, value: string) => { process.env[name] = value; },
+  };
+  const names = [
+    'VISION_AI_API_KEY', 'VISION_AI_API_URL', 'VISION_AI_MODEL', 'RECIPE_AI_API_KEY',
+  ];
+  const saved = new Map(names.map((name) => [name, environment.get(name)]));
+  const originalFetch = globalThis.fetch;
+  let seenRequest: Request | undefined;
+  try {
+    environment.delete('VISION_AI_API_KEY');
+    environment.delete('VISION_AI_API_URL');
+    environment.delete('VISION_AI_MODEL');
+    environment.set('RECIPE_AI_API_KEY', 'shared-groq-secret');
+    globalThis.fetch = async (input, init) => {
+      seenRequest = new Request(input, init);
+      return Response.json({ choices: [{ message: {
+        content: '{"candidates":[]}', role: 'assistant',
+      } }] });
+    };
+
+    await createVisionAiProviderFromEnvironment().recognize({
+      bytes: new Uint8Array([0xff, 0xd8, 0xff, 0xd9]),
+      mimeType: 'image/jpeg',
+    });
+
+    assert.equal(seenRequest?.url, 'https://api.groq.com/openai/v1/chat/completions');
+    assert.equal(seenRequest?.headers.get('authorization'), 'Bearer shared-groq-secret');
+    assert.equal((await seenRequest?.json() as { model: string }).model, 'qwen/qwen3.6-27b');
+  } finally {
+    globalThis.fetch = originalFetch;
+    for (const [name, value] of saved) {
+      if (value === undefined) environment.delete(name);
+      else environment.set(name, value);
+    }
+  }
 });
 
 testCase('vision adapter bounds successful provider responses and cancels overflow', async () => {

@@ -53,6 +53,29 @@ function recipeRequestFromGroqRequest(value: unknown): FixtureRecipeRequest | nu
     : null;
 }
 
+function isVisionGroqRequest(value: unknown): boolean {
+  if (typeof value !== 'object' || value === null) return false;
+  const body = value as {
+    messages?: unknown;
+    response_format?: unknown;
+  };
+  if (!Array.isArray(body.messages)) return false;
+  const userMessage = body.messages.find((message) => (
+    typeof message === 'object' && message !== null &&
+    (message as { role?: unknown }).role === 'user'
+  ));
+  if (!userMessage) return false;
+  const content = (userMessage as { content?: unknown }).content;
+  if (!Array.isArray(content)) return false;
+  const image = content.find((part) => (
+    typeof part === 'object' && part !== null &&
+    (part as { type?: unknown }).type === 'image_url'
+  )) as { image_url?: { url?: unknown } } | undefined;
+  return typeof image?.image_url?.url === 'string' &&
+    image.image_url.url.startsWith('data:image/') &&
+    (body.response_format as { type?: unknown } | undefined)?.type === 'json_object';
+}
+
 async function parsedJson(request: Request): Promise<unknown> {
   try {
     return await request.json();
@@ -80,10 +103,13 @@ export function createFixtureProviderHandler(fixtureKey: string) {
 
     const body = await parsedJson(request);
     if (pathname === '/vision') {
-      if (typeof body !== 'object' || body === null || !('image' in body)) {
+      if (!isVisionGroqRequest(body)) {
         return json({ error: 'invalid_request' }, 400);
       }
-      return json({ candidates: FIXTURE_CANDIDATES });
+      return json({ choices: [{ message: {
+        content: JSON.stringify({ candidates: FIXTURE_CANDIDATES }),
+        role: 'assistant',
+      } }] });
     }
 
     if (pathname === '/recipes') {

@@ -28,6 +28,8 @@ keys, or photo bytes. Authentication forms deliberately do not use persisted dra
   authenticated owner-prefixed path in the private `food-scans` bucket.
 - Recognition candidates remain editable and are not added to recipe generation until the user
   confirms them.
+- Users may take or select multiple photos in one review session. Each photo is recognized
+  independently; duplicate candidates are merged locally before the user confirms the final list.
 - Photos and scan records are retained for at most 24 hours. Cleanup uses a 23-hour expiry age by
   default, leaving a one-hour margin for the required hourly schedule. A deployment may configure
   `PHOTO_SCAN_RETENTION_HOURS` only to a positive value no greater than `23`; the function fails

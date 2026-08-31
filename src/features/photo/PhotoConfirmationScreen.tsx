@@ -13,9 +13,14 @@ export interface PhotoCandidate {
 }
 
 export interface PhotoConfirmationScreenProps {
+  addingPhoto?: boolean;
   candidates: PhotoCandidate[];
+  error?: string | null;
+  onCandidatesChange?: (candidates: PhotoCandidate[]) => void;
+  onChooseAnotherPhoto?: () => void;
   onCancel?: () => void;
   onConfirm: (items: IngredientInput[]) => void;
+  onTakeAnotherPhoto?: () => void;
 }
 
 interface EditableCandidate extends PhotoCandidate {
@@ -33,9 +38,14 @@ function confirmedIngredients(candidates: EditableCandidate[]): IngredientInput[
 }
 
 export function PhotoConfirmationScreen({
+  addingPhoto = false,
   candidates,
+  error,
+  onCandidatesChange,
+  onChooseAnotherPhoto,
   onCancel,
   onConfirm,
+  onTakeAnotherPhoto,
 }: PhotoConfirmationScreenProps) {
   const [items, setItems] = useState<EditableCandidate[]>(() => (
     candidates.map((candidate, id) => ({ ...candidate, id }))
@@ -45,20 +55,25 @@ export function PhotoConfirmationScreen({
   const confirmed = confirmedIngredients(items);
   const trimmedNewName = newName.trim();
 
+  function commitItems(next: EditableCandidate[]) {
+    setItems(next);
+    onCandidatesChange?.(next.map(({ confidence, name }) => ({ confidence, name })));
+  }
+
   function rename(id: number, name: string) {
-    setItems((current) => current.map((candidate) => (
+    commitItems(items.map((candidate) => (
       candidate.id === id ? { ...candidate, name } : candidate
     )));
   }
 
   function remove(id: number) {
-    setItems((current) => current.filter((candidate) => candidate.id !== id));
+    commitItems(items.filter((candidate) => candidate.id !== id));
   }
 
   function add() {
     if (!trimmedNewName) return;
-    setItems((current) => [
-      ...current,
+    commitItems([
+      ...items,
       { confidence: 1, id: nextId, name: trimmedNewName },
     ]);
     setNextId((current) => current + 1);
@@ -73,6 +88,51 @@ export function PhotoConfirmationScreen({
           Rename, remove, or add anything we missed. Nothing is added until you confirm.
         </AppText>
       </View>
+
+      {onTakeAnotherPhoto || onChooseAnotherPhoto ? (
+        <View style={styles.scanActions}>
+          {onTakeAnotherPhoto ? (
+            <AppButton
+              accessibilityLabel="Add another photo with camera"
+              disabled={addingPhoto}
+              onPress={onTakeAnotherPhoto}
+              style={styles.scanButton}
+            >
+              Take another
+            </AppButton>
+          ) : null}
+          {onChooseAnotherPhoto ? (
+            <AppButton
+              accessibilityLabel="Add another photo from library"
+              disabled={addingPhoto}
+              onPress={onChooseAnotherPhoto}
+              style={styles.scanButton}
+            >
+              Choose another
+            </AppButton>
+          ) : null}
+        </View>
+      ) : null}
+
+      {addingPhoto ? (
+        <AppText accessibilityLiveRegion="polite" color="muted">
+          Recognizing added photo…
+        </AppText>
+      ) : null}
+
+      {error ? (
+        <View accessibilityRole="alert">
+          <AppText>{error}</AppText>
+        </View>
+      ) : null}
+
+      {items.length === 0 ? (
+        <View accessibilityRole="alert" style={styles.emptyState}>
+          <AppText color="muted">
+            No ingredients recognized yet. Try another angle or add an ingredient below.
+          </AppText>
+        </View>
+      ) : null}
 
       {items.map((candidate, index) => (
         <View key={candidate.id} style={styles.candidate}>
@@ -181,6 +241,13 @@ const styles = StyleSheet.create({
     minHeight: 44,
     minWidth: 44,
     paddingHorizontal: tokens.spacing.medium,
+  },
+  scanActions: { flexDirection: 'row', gap: tokens.spacing.small },
+  scanButton: { flex: 1 },
+  emptyState: {
+    backgroundColor: tokens.colors.background,
+    borderRadius: tokens.radius.small,
+    padding: tokens.spacing.medium,
   },
   addRow: { flexDirection: 'row', gap: tokens.spacing.small },
   actions: { flexDirection: 'row', gap: tokens.spacing.small },

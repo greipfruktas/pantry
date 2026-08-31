@@ -13,7 +13,7 @@
         {
           "cameraPermission": "Allow Pantry Recipe to take a food photo for ingredient recognition.",
           "microphonePermission": false,
-          "photosPermission": false
+          "photosPermission": "Allow Pantry Recipe to select food photos for ingredient recognition."
         }
       ]
     ],

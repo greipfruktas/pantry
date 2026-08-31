@@ -3,7 +3,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, findNodeHandle, StyleSheet, View } from 'react-native';
 
-import type { IngredientInput } from '@/src/domain/ingredients';
+import { normalizeIngredientName, type IngredientInput } from '@/src/domain/ingredients';
 import { tokens } from '@/src/theme/tokens';
 import { AppButton } from '@/src/ui/Button';
 import { AppText } from '@/src/ui/Text';
@@ -26,9 +26,29 @@ interface PhotoAttempt {
   id: number;
 }
 
+type PhotoSource = 'camera' | 'library';
+
+function mergeCandidates(
+  current: PhotoCandidate[],
+  incoming: PhotoCandidate[],
+): PhotoCandidate[] {
+  const merged = new Map<string, PhotoCandidate>();
+  for (const candidate of [...current, ...incoming]) {
+    const name = candidate.name.trim();
+    const key = normalizeIngredientName(name);
+    if (!key) continue;
+    const existing = merged.get(key);
+    if (!existing || candidate.confidence > existing.confidence) {
+      merged.set(key, { ...candidate, name });
+    }
+  }
+  return [...merged.values()];
+}
+
 export function PhotoInput({ onConfirmed, stageTimeoutMs }: PhotoInputProps) {
   const [candidates, setCandidates] = useState<PhotoCandidate[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [scanCount, setScanCount] = useState(0);
   const [working, setWorking] = useState(false);
   const activeAttempt = useRef<PhotoAttempt | null>(null);
   const takePhotoButton = useRef<View>(null);
@@ -68,7 +88,14 @@ export function PhotoInput({ onConfirmed, stageTimeoutMs }: PhotoInputProps) {
     restoreTakePhotoFocus();
   }
 
-  async function takePhoto() {
+  function finishReview() {
+    activeAttempt.current?.controller.abort();
+    activeAttempt.current = null;
+    setWorking(false);
+    setCandidates(null);
+  }
+
+  async function selectPhoto(source: PhotoSource) {
     activeAttempt.current?.controller.abort();
     const attempt: PhotoAttempt = {
       controller: new AbortController(),
@@ -80,24 +107,35 @@ export function PhotoInput({ onConfirmed, stageTimeoutMs }: PhotoInputProps) {
     setWorking(true);
     try {
       const permission = await runPhotoAttemptStage(
-        () => ImagePicker.requestCameraPermissionsAsync(),
+        () => source === 'camera'
+          ? ImagePicker.requestCameraPermissionsAsync()
+          : ImagePicker.requestMediaLibraryPermissionsAsync(),
         attempt.controller.signal,
         timeoutMs,
       );
       if (!isCurrent(attempt)) return;
       if (!permission.granted) {
-        setError('Camera access is off. You can still type ingredients above.');
+        setError(source === 'camera'
+          ? 'Camera access is off. You can still type ingredients above.'
+          : 'Photo library access is off. You can still type ingredients above.');
         restoreTakePhotoFocus();
         return;
       }
 
       const result = await runPhotoAttemptStage(
-        () => ImagePicker.launchCameraAsync({
+        () => (source === 'camera'
+          ? ImagePicker.launchCameraAsync({
+            allowsEditing: false,
+            exif: false,
+            mediaTypes: ['images'],
+            quality: 1,
+          })
+          : ImagePicker.launchImageLibraryAsync({
           allowsEditing: false,
           exif: false,
           mediaTypes: ['images'],
           quality: 1,
-        }),
+          })),
         attempt.controller.signal,
         timeoutMs,
       );
@@ -130,10 +168,13 @@ export function PhotoInput({ onConfirmed, stageTimeoutMs }: PhotoInputProps) {
         signal: attempt.controller.signal,
       });
       if (!isCurrent(attempt)) return;
-      setCandidates(recognition.candidates);
+      setCandidates((current) => mergeCandidates(current ?? [], recognition.candidates));
+      setScanCount((current) => current + 1);
     } catch {
       if (isCurrent(attempt)) {
-        setError('Photo recognition is unavailable right now. You can still type ingredients above.');
+        setError(candidates
+          ? 'Photo recognition is unavailable right now. Your earlier results are still here.'
+          : 'Photo recognition is unavailable right now. You can still type ingredients above.');
         restoreTakePhotoFocus();
       }
     } finally {
@@ -147,15 +188,21 @@ export function PhotoInput({ onConfirmed, stageTimeoutMs }: PhotoInputProps) {
   if (candidates) {
     return (
       <PhotoConfirmationScreen
+        addingPhoto={working}
         candidates={candidates}
+        error={error}
+        key={scanCount}
+        onCandidatesChange={setCandidates}
+        onChooseAnotherPhoto={() => void selectPhoto('library')}
         onCancel={() => {
-          setCandidates(null);
+          finishReview();
           restoreTakePhotoFocus();
         }}
         onConfirm={(items) => {
+          finishReview();
           onConfirmed(items);
-          setCandidates(null);
         }}
+        onTakeAnotherPhoto={() => void selectPhoto('camera')}
       />
     );
   }
@@ -165,10 +212,17 @@ export function PhotoInput({ onConfirmed, stageTimeoutMs }: PhotoInputProps) {
       <AppButton
         accessibilityLabel="Take a photo"
         loading={working}
-        onPress={() => void takePhoto()}
+        onPress={() => void selectPhoto('camera')}
         ref={takePhotoButton}
       >
         Take a photo
+      </AppButton>
+      <AppButton
+        accessibilityLabel="Choose a photo"
+        disabled={working}
+        onPress={() => void selectPhoto('library')}
+      >
+        Choose from library
       </AppButton>
       {working ? (
         <AppButton accessibilityLabel="Cancel photo attempt" onPress={cancelPhotoAttempt}>
@@ -176,8 +230,8 @@ export function PhotoInput({ onConfirmed, stageTimeoutMs }: PhotoInputProps) {
         </AppButton>
       ) : null}
       <AppText color="muted">
-        Camera access is requested after you tap. Your photo is uploaded privately and retained for
-        at most 24 hours for recognition.
+        Camera or photo library access is requested only after you choose an action. Photos are
+        uploaded privately and retained for at most 24 hours for recognition.
       </AppText>
       {error ? (
         <View accessibilityRole="alert">
