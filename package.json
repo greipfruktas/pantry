@@ -1,0 +1,47 @@
+{
+  "name": "pantry-recipe-app",
+  "version": "1.0.0",
+  "private": true,
+  "main": "expo-router/entry",
+  "scripts": {
+    "e2e:native-photo": "bash scripts/test-native-photo-e2e.sh",
+    "start": "expo start",
+    "test:edge": "deno test --allow-env supabase/functions",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@expo/vector-icons": "^15.0.2",
+    "@react-native-async-storage/async-storage": "^2.2.0",
+    "@react-native-community/netinfo": "11.4.1",
+    "@supabase/supabase-js": "^2.112.2",
+    "@tanstack/react-query": "^5.66.0",
+    "expo": "~54.0.0",
+    "expo-image-manipulator": "~14.0.8",
+    "expo-image-picker": "~17.0.11",
+    "expo-linking": "~8.0.12",
+    "expo-router": "~6.0.0",
+    "expo-status-bar": "~3.0.8",
+    "fast-png": "^8.0.0",
+    "fflate": "^0.8.3",
+    "jpeg-js": "^0.4.4",
+    "react": "19.1.0",
+    "react-dom": "19.1.0",
+    "react-native": "0.81.5",
+    "react-native-safe-area-context": "~5.6.0",
+    "react-native-screens": "~4.16.0",
+    "react-native-web": "~0.21.0",
+    "zod": "^3.25.76"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.62.1",
+    "@testing-library/react-native": "^13.3.0",
+    "@types/react": "~19.1.10",
+    "babel-preset-expo": "~54.0.12",
+    "deno-bin": "^2.2.7",
+    "react-test-renderer": "19.1.0",
+    "supabase": "2.111.0",
+    "typescript": "~5.9.2",
+    "vitest": "^3.2.4"
+  }
+}

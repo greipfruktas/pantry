@@ -1,0 +1,37 @@
+{
+  "expo": {
+    "name": "Pantry Recipe",
+    "slug": "pantry-recipe",
+    "version": "1.0.0",
+    "scheme": "pantryrecipe",
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "plugins": [
+      "expo-router",
+      [
+        "expo-image-picker",
+        {
+          "cameraPermission": "Allow Pantry Recipe to take a food photo for ingredient recognition.",
+          "microphonePermission": false,
+          "photosPermission": "Allow Pantry Recipe to select food photos for ingredient recognition."
+        }
+      ]
+    ],
+    "ios": {
+      "bundleIdentifier": "com.pantryrecipe.app"
+    },
+    "android": {
+      "package": "com.pantryrecipe.app",
+      "blockedPermissions": [
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE"
+      ]
+    },
+    "web": {
+      "bundler": "metro"
+    },
+    "experiments": {
+      "typedRoutes": true
+    }
+  }
+}

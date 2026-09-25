@@ -1,0 +1,41 @@
+appId: ${APP_ID}
+---
+# Run through `npm run e2e:native-photo`, which provisions deterministic local providers and state.
+- launchApp:
+    clearState: true
+- runFlow:
+    when:
+      visible: "Welcome back"
+    commands:
+      - tapOn: "Email"
+      - inputText: ${E2E_EMAIL}
+      - tapOn: "Password"
+      - inputText: ${E2E_PASSWORD}
+      - tapOn: "Sign in"
+- assertVisible: "What can we cook?"
+- tapOn: "Take a photo"
+- tapOn:
+    text: "Allow|While using the app"
+    optional: true
+- tapOn:
+    point: "50%,90%"
+- tapOn:
+    text: "Use Photo|Use photo|OK|Done"
+    optional: true
+- assertVisible: "Check the photo results"
+- assertVisible: "Tomato"
+- assertVisible: "96% confidence"
+- assertVisible: "Basil"
+- assertVisible: "91% confidence"
+- assertVisible:
+    text: "Find recipes"
+    enabled: false
+- tapOn: "Use 2 ingredients"
+- assertNotVisible: "Check the photo results"
+- assertVisible: "Remove Tomato"
+- assertVisible: "Remove Basil"
+- assertVisible:
+    text: "Find recipes"
+    enabled: true
+- tapOn: "Find recipes"
+- assertVisible: "Recipe suggestions"
